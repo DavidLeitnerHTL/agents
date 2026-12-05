@@ -47,8 +47,9 @@ pub(super) struct Worker {
     pub(super) active: bool,
 }
 
-pub(super) fn workers(orchestra: &Path) -> Vec<Worker> {
+pub(super) fn workers(orchestra: &Path, now: Time) -> Vec<Worker> {
     let dir = orchestra.join("workers");
+    let cutoff = now - Duration::hours(24);
     [(&dir, true), (&dir.join("done"), false)]
         .into_iter()
         .flat_map(|(dir, active)| {
@@ -58,6 +59,10 @@ pub(super) fn workers(orchestra: &Path) -> Vec<Worker> {
                 .filter_map(Result::ok)
                 .filter(|entry| entry.path().extension().is_some_and(|ext| ext == "json"))
                 .filter_map(move |entry| {
+                    let modified = entry.metadata().ok()?.modified().ok().map(Time::from);
+                    if !active && modified.is_some_and(|at| at < cutoff) {
+                        return None;
+                    }
                     let row = read_json(&entry.path());
                     if row["provider"] != "chat" {
                         return None;
@@ -86,12 +91,7 @@ pub(super) fn workers(orchestra: &Path) -> Vec<Worker> {
                             .iter()
                             .filter_map(finding_text)
                             .collect(),
-                        since: entry
-                            .metadata()
-                            .ok()
-                            .and_then(|metadata| metadata.modified().ok())
-                            .map(Time::from)
-                            .unwrap_or(started),
+                        since: modified.unwrap_or(started),
                         active,
                     })
                 })

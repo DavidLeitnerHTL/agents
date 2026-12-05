@@ -87,6 +87,24 @@ fn imports_only_complete_log_lines_and_recovers_after_replacement() {
 }
 
 #[test]
+fn successful_cos_fallback_clears_an_earlier_codex_failure() {
+    let mut history = History::default();
+    history.log(&json!({"ts": time(5), "provider": "codex", "account": "A",
+        "title": "Example task", "project": "Example", "durationSec": 2, "exit": 1}));
+    history.log(
+        &json!({"ts": time(10), "provider": "chat", "chatAccount": "B",
+        "title": "Example task", "project": "Example", "durationSec": 3, "exit": 0}),
+    );
+    assert_eq!(history.failures(time(11)).len(), 1);
+    history.log(
+        &json!({"ts": time(15), "provider": "chat", "chatAccount": "B",
+        "title": "Example task", "project": "Example", "durationSec": 4, "exit": 0,
+        "fallbackFrom": "codex"}),
+    );
+    assert!(history.failures(time(16)).is_empty());
+}
+
+#[test]
 fn deduplicates_run_receipts_and_restores_scheduled_resets_after_reopening() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("history.json");
@@ -116,27 +134,6 @@ fn deduplicates_run_receipts_and_restores_scheduled_resets_after_reopening() {
 }
 
 #[test]
-fn cos_approval_is_the_current_turn_only_and_an_answer_clears_it() {
-    let events = json!({"events": [
-        {"seq": 5, "turnId": "old-turn", "time": 1000, "kind": "progress",
-         "message": {"text": cos::APPROVAL_WAIT}},
-        {"seq": 6, "turnId": "new-turn", "time": 2000, "kind": "progress",
-         "message": {"text": cos::APPROVAL_WAIT}}
-    ]});
-    assert_eq!(
-        cos::approval_since(&events, "new-turn"),
-        Time::from_timestamp_millis(2000)
-    );
-    let mut answered = events;
-    answered["events"].as_array_mut().unwrap().push(json!({
-        "seq": 7, "turnId": "new-turn", "time": 3000, "kind": "progress",
-        "message": {"text": cos::APPROVAL_ANSWERED}
-    }));
-    assert_eq!(cos::approval_since(&answered, "new-turn"), None);
-    assert_eq!(cos::approval_since(&answered, "another-turn"), None);
-}
-
-#[test]
 fn codex_uses_the_later_reset_when_two_windows_are_exhausted() {
     let snapshot = json!({"updatedAt": time(2), "limits": {"codexA": {
         "fiveHour": 100, "resetsAt": time(10), "week": 100, "weekResetsAt": time(20)
@@ -152,7 +149,7 @@ fn codex_uses_the_later_reset_when_two_windows_are_exhausted() {
 }
 
 #[test]
-fn cos_reads_the_profile_api_and_keeps_the_approval_time() {
+fn cos_polls_only_status_endpoints_and_reads_session_metadata_incrementally() {
     let dir = tempfile::tempdir().unwrap();
     let control = dir.path().join("control-api");
     std::fs::create_dir(&control).unwrap();
@@ -165,30 +162,32 @@ fn cos_reads_the_profile_api_and_keeps_the_approval_time() {
     .unwrap();
     std::fs::write(control.join("token"), "example-token").unwrap();
     let at = time(5);
+    let session_dir = dir.path().join("sessions/test-chat");
+    std::fs::create_dir_all(&session_dir).unwrap();
+    let meta = session_dir.join("meta.json");
+    let mut session = json!({"id": "test-chat", "conversationId": "test-conversation", "title": "Example review", "activeTurnId": "test-turn",
+        "updatedAt": at.timestamp_millis(), "approvalWaitingAt": at.timestamp_millis(),
+        "finishTurn": {"turnId": "test-turn", "startedAt": time(3).timestamp_millis()},
+        "errors": 1});
+    std::fs::write(&meta, session.to_string()).unwrap();
+    let error = json!({"seq": 1, "turnId": "test-turn", "time": time(7).timestamp_millis(),
+        "kind": "chat_error", "blocking": true, "recoverable": false});
+    let journal = session_dir.join("events.jsonl");
+    let journal_bytes = format!("{error}\n{{\"incomplete\":");
+    std::fs::write(&journal, &journal_bytes).unwrap();
     let server = std::thread::spawn(move || {
-        let session = json!({"id": "test-chat", "title": "Example review", "activeTurnId": "test-turn",
-            "updatedAt": at.timestamp_millis()});
-        for (route, response) in [
+        let routes = [
             (
                 "/v1/health",
-                json!({"ok": true, "pid": 42, "actions": {"enabled": true}}),
+                json!({"ok": true, "pid": 42, "startedAt": time(1), "actions": {"enabled": true}}),
             ),
             (
                 "/v1/status",
                 json!({"bridge": {"running": true, "paired": true, "present": true},
                 "connection": {"state": "connected"}}),
             ),
-            ("/v1/sessions?limit=50", json!({"sessions": [session]})),
-            (
-                "/v1/sessions/test-chat?live=1",
-                json!({"live": {"activeTurnId": "test-turn"}}),
-            ),
-            (
-                "/v1/sessions/test-chat/events?kinds=progress,chat_error&limit=100",
-                json!({"events": [{"seq": 1, "turnId": "test-turn", "time": at.timestamp_millis(),
-                    "kind": "progress", "message": {"text": cos::APPROVAL_WAIT}}]}),
-            ),
-        ] {
+        ];
+        for (route, response) in routes.into_iter().cycle().take(8) {
             let (mut stream, _) = listener.accept().unwrap();
             stream
                 .set_read_timeout(Some(std::time::Duration::from_secs(2)))
@@ -219,10 +218,44 @@ fn cos_reads_the_profile_api_and_keeps_the_approval_time() {
         dir: dir.path().to_path_buf(),
         debug_port: None,
     };
-    let result = cos::Sessions::default().poll(&profile, &[], &Value::Null, time(10));
+    let mut sessions = cos::Sessions::default();
+    let result = sessions.poll(&profile, &[], &Value::Null, time(10));
     assert_eq!(result.check.status, "Connected");
     assert_eq!(result.needs.len(), 1);
     assert_eq!(result.needs[0].reason, "Waiting for tool approval");
     assert_eq!(result.needs[0].at, at);
+    session["finishTurn"]["startedAt"] = json!(time(6).timestamp_millis());
+    session["updatedAt"] = json!(time(7).timestamp_millis());
+    session["approvalWaitingAt"] = Value::Null;
+    std::fs::write(&meta, session.to_string()).unwrap();
+    let result = sessions.poll(&profile, &[], &Value::Null, time(11));
+    assert_eq!(result.needs[0].reason, "Chat error");
+    assert_eq!(result.needs[0].at, time(7));
+    session["activeTurnId"] = json!("next-turn");
+    session["finishTurn"] =
+        json!({"turnId": "next-turn", "startedAt": time(12).timestamp_millis()});
+    session["approvalWaitingAt"] = json!(at.timestamp_millis());
+    std::fs::write(&meta, session.to_string()).unwrap();
+    assert!(sessions
+        .poll(&profile, &[], &Value::Null, time(13))
+        .needs
+        .is_empty());
+    session["approvalWaitingAt"] = json!(time(14).timestamp_millis());
+    std::fs::write(&meta, session.to_string()).unwrap();
+    let state = dir.path().join("state");
+    std::fs::create_dir(&state).unwrap();
+    std::fs::write(
+        state.join("blocked-chats.json"),
+        json!({"version": 1, "entries": [
+            {"conversationId": "test-conversation", "blockedAt": time(15).timestamp_millis()}
+        ]})
+        .to_string(),
+    )
+    .unwrap();
+    assert!(sessions
+        .poll(&profile, &[], &Value::Null, time(16))
+        .needs
+        .is_empty());
+    assert_eq!(std::fs::read_to_string(journal).unwrap(), journal_bytes);
     server.join().unwrap();
 }

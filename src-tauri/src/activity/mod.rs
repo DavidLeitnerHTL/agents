@@ -138,27 +138,34 @@ struct Dashboard {
 
 #[derive(Default)]
 struct State {
-    dashboard: Option<Dashboard>,
-    history: History,
+    dashboard: Option<Arc<Dashboard>>,
+    history: Arc<History>,
 }
 
 #[derive(Default)]
 pub(crate) struct Store(Mutex<State>);
 
 #[tauri::command]
-pub(crate) fn activity_dashboard(store: tauri::State<'_, Shared>) -> Option<Value> {
-    let state = store.0.lock().unwrap();
-    let dashboard = state.dashboard.as_ref()?;
+pub(crate) async fn activity_dashboard(
+    store: tauri::State<'_, Shared>,
+) -> Result<Option<Value>, String> {
+    let Some(dashboard) = store.0.lock().unwrap().dashboard.clone() else {
+        return Ok(None);
+    };
     let needs: Vec<_> = dashboard.needs.iter().map(Need::for_window).collect();
-    Some(serde_json::json!({
+    Ok(Some(serde_json::json!({
         "needs": needs, "checks": dashboard.checks, "days": dashboard.days,
         "historyRevision": dashboard.history_revision, "historyError": dashboard.history_error,
-    }))
+    })))
 }
 
 #[tauri::command]
-pub(crate) fn activity_day(day: NaiveDate, store: tauri::State<'_, Shared>) -> Vec<Event> {
-    store.0.lock().unwrap().history.events(day).to_vec()
+pub(crate) async fn activity_day(
+    day: NaiveDate,
+    store: tauri::State<'_, Shared>,
+) -> Result<Vec<Event>, String> {
+    let history = store.0.lock().unwrap().history.clone();
+    Ok(history.events(day).to_vec())
 }
 
 #[tauri::command]
@@ -213,15 +220,18 @@ pub(crate) fn start(
     updates: mpsc::Receiver<Value>,
 ) {
     let orchestra = orchestra_dir();
+    let worker_rows = Arc::new(Mutex::new(Arc::new(Vec::new())));
     let cos_results = Arc::new(Mutex::new(BTreeMap::<&'static str, cos::Result>::new()));
     for profile in profiles(&orchestra) {
         let results = cos_results.clone();
         let orchestra = orchestra.clone();
+        let worker_rows = worker_rows.clone();
         std::thread::spawn(move || {
             let mut sessions = cos::Sessions::default();
             loop {
                 let governor = read_json(&orchestra.join("chat-governor.json"));
-                let result = sessions.poll(&profile, &workers(&orchestra), &governor, Utc::now());
+                let workers = worker_rows.lock().unwrap().clone();
+                let result = sessions.poll(&profile, &workers, &governor, Utc::now());
                 results.lock().unwrap().insert(profile.name, result);
                 std::thread::sleep(POLL);
             }
@@ -238,8 +248,11 @@ pub(crate) fn start(
         let mut seen_findings = BTreeMap::new();
         let mut last_snapshot = None;
         let mut claude_needs = Vec::new();
+        let mut published_history = Arc::new(history.clone());
         loop {
             let now = Utc::now();
+            let workers = Arc::new(workers(&orchestra, now));
+            *worker_rows.lock().unwrap() = workers.clone();
             let current = snapshot.last_good();
             let live = current.as_ref().filter(|snapshot| fresh(snapshot, now));
             let log_error = cursor
@@ -256,12 +269,7 @@ pub(crate) fn start(
             } else {
                 Vec::new()
             };
-            needs.extend(findings(
-                live,
-                &workers(&orchestra),
-                &mut seen_findings,
-                now,
-            ));
+            needs.extend(findings(live, &workers, &mut seen_findings, now));
             let mut checks = vec![if live.is_some() {
                 Check::ready("V-Notch", "Publishing")
             } else {
@@ -318,14 +326,16 @@ pub(crate) fn start(
                 history_revision: history.revision,
                 history_error: log_error || !saved,
             };
+            if published_history.revision != history.revision {
+                published_history = Arc::new(history.clone());
+            }
             let changed = {
                 let mut state = store.0.lock().unwrap();
-                let first = state.dashboard.is_none();
-                let changed = state.dashboard.as_ref() != Some(&dashboard);
-                if first || state.history.revision != history.revision {
-                    state.history = history.clone();
+                let changed = state.dashboard.as_deref() != Some(&dashboard);
+                if changed {
+                    state.history = published_history.clone();
+                    state.dashboard = Some(Arc::new(dashboard));
                 }
-                state.dashboard = Some(dashboard);
                 changed
             };
             if changed {

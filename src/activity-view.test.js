@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { connectionsHtml, historyHtml, needsHtml } from './activity-view.js';
+import { connectionsHtml, historyDaysHtml, historyHtml, needsHtml } from './activity-view.js';
 
 test('Needs You shows a calm empty state and escapes local display text', () => {
   assert.match(needsHtml([]), /Nothing needs you/);
@@ -14,13 +14,19 @@ test('Needs You shows a calm empty state and escapes local display text', () => 
   assert.equal((html.match(/<button/g) ?? []).length, 1);
 });
 
-test('History shows newest days first and marks the selected day', () => {
-  const html = historyHtml(['2026-01-01', '2026-01-02'], '2026-01-01', [{
+test('History shows newest days first and labels fallbacks', () => {
+  const options = historyDaysHtml(['2026-01-01', '2026-01-02']);
+  const html = historyHtml([{
     title: 'Example run', kind: 'fallback', source: 'CoS A', at: '2026-01-01T10:00:00Z',
   }]);
-  assert.ok(html.indexOf('2026-01-02') < html.indexOf('2026-01-01'));
-  assert.match(html, /value="2026-01-01" selected/);
+  assert.ok(options.indexOf('2026-01-02') < options.indexOf('2026-01-01'));
   assert.match(html, /Fallback to CoS/);
+});
+
+test('History distinguishes a failed request from an empty day', () => {
+  assert.match(historyHtml(null), /Loading history/);
+  assert.match(historyHtml([]), /No alerts recorded/);
+  assert.match(historyHtml([], true), /This day could not be loaded/);
 });
 
 test('Connection rows include the fix and format a reset that falls on another day', () => {

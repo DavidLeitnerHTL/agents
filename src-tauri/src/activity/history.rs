@@ -360,14 +360,24 @@ impl History {
     pub(super) fn failures(&self, now: Time) -> Vec<Need> {
         let cutoff = now - chrono::Duration::hours(24);
         let mut seen = HashSet::new();
-        self.days
-            .range(day(cutoff)..=day(now))
-            .rev()
-            .flat_map(|(_, events)| events)
-            .filter(|event| event.at >= cutoff && event.at <= now)
+        let recent = || {
+            self.days
+                .range(day(cutoff)..=day(now))
+                .rev()
+                .flat_map(|(_, events)| events)
+                .filter(|event| event.at >= cutoff && event.at <= now)
+        };
+        let fallbacks: HashSet<_> = recent()
+            .filter(|event| event.kind == Kind::Fallback)
+            .map(|event| &event.id)
+            .collect();
+        recent()
             .filter_map(|event| {
                 let receipt = event.receipt.as_ref()?;
-                if !seen.insert((&receipt.worker, &event.project, &event.title))
+                if event.kind == Kind::Finished && fallbacks.contains(&event.id) {
+                    seen.insert(("codex", &event.project, &event.title));
+                }
+                if !seen.insert((receipt.worker.as_str(), &event.project, &event.title))
                     || event.kind != Kind::Failed
                 {
                     return None;

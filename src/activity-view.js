@@ -39,10 +39,14 @@ export function needsHtml(rows, opened = new Set(), errors = new Map(), pending 
   }).join('')}</ul>` : '<p class="activity-empty">Nothing needs you</p>';
 }
 
-export function historyHtml(days, selected, rows) {
-  const options = [...days].sort().reverse().map(day =>
-    `<option value="${esc(day)}"${day === selected ? ' selected' : ''}>${esc(dayFormat.format(new Date(`${day}T00:00:00Z`)))}</option>`).join('');
-  const list = rows === null ? '<p class="activity-empty">Loading history…</p>'
+export function historyDaysHtml(days) {
+  return [...days].sort().reverse().map(day =>
+    `<option value="${esc(day)}">${esc(dayFormat.format(new Date(`${day}T00:00:00Z`)))}</option>`).join('');
+}
+
+export function historyHtml(rows, error = false) {
+  if (error) return '<p class="activity-empty" role="status">This day could not be loaded.</p>';
+  return rows === null ? '<p class="activity-empty">Loading history…</p>'
     : rows.length ? `<ul class="activity-list activity-log">${rows.map(row => `<li class="activity-row row">
       <div class="activity-main"><h2>${esc(row.title)}</h2><p>${meta(row)}</p></div>
       <p class="activity-event ${row.kind === 'failed' ? 'tone-alert' : row.kind === 'waiting' ? 'tone-wait' : ''}">
@@ -50,7 +54,6 @@ export function historyHtml(days, selected, rows) {
       </p>
       ${time(row.at)}
     </li>`).join('')}</ul>` : '<p class="activity-empty">No alerts recorded</p>';
-  return `${options ? `<label class="activity-day">Day <select>${options}</select></label>` : ''}${list}`;
 }
 
 export function connectionsHtml(checks) {

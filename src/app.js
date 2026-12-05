@@ -2,7 +2,7 @@ import { viewModel, timeLabel, shiftTimes } from './model.js';
 import { boardHtml, headerHtml, timelineHtml, inspectorHtml, COLORS } from './render.js';
 import { enablePan } from './pan-view.js';
 import { progressText, usageHtml } from './usage-view.js';
-import { connectionsHtml, historyHtml, needsHtml } from './activity-view.js';
+import { connectionsHtml, historyDaysHtml, historyHtml, needsHtml } from './activity-view.js';
 
 const tauri = window.__TAURI__;
 const $ = id => document.getElementById(id);
@@ -14,7 +14,7 @@ enablePan($('viewport'), $('stage'), $('recenter'), () => motion.matches || prev
 const state = {
   snapshot: null, range: 'hour', selected: null, error: null, first: true, wasStale: null,
   view: 'live', usageRange: '30d', usage: null,
-  activity: null, activitySection: 'now', activityDay: null, activityEvents: null,
+  activity: null, activitySection: 'now', activityDay: null, activityEvents: null, activityDayError: false,
 };
 let edges = [];
 let liveFrame;
@@ -202,13 +202,19 @@ function renderActivity() {
   notice.textContent = notice.hidden ? '' : 'Some local history could not be read or saved.';
   const focused = document.activeElement;
   const focusId = focused?.dataset.need;
-  const focusedDay = list.contains(focused) && focused.tagName === 'SELECT';
+  const days = state.activity?.days ?? [];
+  $('history-picker').hidden = !history || !days.length;
   if (!state.activity) {
     list.innerHTML = '<p class="activity-empty">Checking activity…</p>';
   } else if (history) {
-    const days = state.activity.days;
-    list.innerHTML = historyHtml(days, state.activityDay, days.length ? state.activityEvents : []);
-    if (focusedDay) list.querySelector('select')?.focus({ preventScroll: true });
+    const picker = $('history-day');
+    const key = days.join(',');
+    if (picker.dataset.days !== key) {
+      picker.innerHTML = historyDaysHtml(days);
+      picker.dataset.days = key;
+    }
+    if (state.activityDay && picker.value !== state.activityDay) picker.value = state.activityDay;
+    list.innerHTML = historyHtml(days.length ? state.activityEvents : [], state.activityDayError);
   } else {
     list.innerHTML = needsHtml(state.activity.needs, openedNeeds, needErrors, pendingNeeds);
     if (focusId) [...list.querySelectorAll('[data-need]')].find(b => b.dataset.need === focusId)?.focus({ preventScroll: true });
@@ -224,15 +230,13 @@ async function loadHistory() {
     const rows = await tauri.core.invoke('activity_day', { day });
     if (request !== historyRequest || state.activityDay !== day) return;
     state.activityEvents = rows;
+    state.activityDayError = false;
     renderActivity();
   } catch {
     if (request !== historyRequest || state.activityDay !== day) return;
     state.activityEvents = [];
-    if (state.activitySection === 'history') {
-      renderActivity();
-      $('history-status').hidden = false;
-      $('history-status').textContent = 'This day could not be loaded.';
-    }
+    state.activityDayError = true;
+    renderActivity();
   }
 }
 
@@ -258,7 +262,10 @@ async function loadActivity() {
   const followLatest = !state.activityDay || state.activityDay === previous?.days[0];
   if (followLatest || !data.days.includes(state.activityDay)) {
     const day = data.days[0] ?? null;
-    if (state.activityDay !== day) state.activityEvents = null;
+    if (state.activityDay !== day) {
+      state.activityEvents = null;
+      state.activityDayError = false;
+    }
     state.activityDay = day;
   }
   renderActivity();
@@ -322,10 +329,10 @@ $('activity-list').addEventListener('click', event => {
   const button = event.target.closest('[data-need]');
   if (button) openNeed(button.dataset.need);
 });
-$('activity-list').addEventListener('change', event => {
-  if (event.target.tagName !== 'SELECT') return;
+$('history-day').addEventListener('change', event => {
   state.activityDay = event.target.value;
   state.activityEvents = null;
+  state.activityDayError = false;
   $('activity').scrollTop = 0;
   renderActivity();
   loadHistory();

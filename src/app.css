@@ -175,6 +175,7 @@ body.view-activity::before { animation: none; }
 .activity-empty { border-top: 1px solid var(--line); padding: 22px 0; color: var(--ink-2); }
 .activity-note { margin: -7px 0 12px; }
 .activity-day { display: inline-flex; gap: 9px; align-items: center; margin-bottom: 13px; color: var(--ink-2); font-size: 12px; }
+.activity-day[hidden] { display: none; }
 .activity-day select { color-scheme: dark; color: var(--ink); background: var(--node); border: 1px solid var(--line);
   border-radius: 6px; padding: 5px 8px; font: inherit; }
 .activity-log .activity-row { min-height: 54px; grid-template-columns: minmax(0, 1fr) minmax(110px, .34fr) 55px; }

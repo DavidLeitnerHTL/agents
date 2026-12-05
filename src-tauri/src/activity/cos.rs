@@ -1,17 +1,14 @@
 use super::{
-    array, label, milliseconds, read_json, text, Check, Need, Target, Time, Value, Worker,
+    array, date, label, milliseconds, read_json, text, Check, Need, Target, Time, Value, Worker,
 };
 use chrono::Duration;
-use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::{Read, Write};
+use serde::Deserialize;
+use std::collections::HashMap;
+use std::fs::{self, File, Metadata};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::time::{Duration as Timeout, Instant};
-
-pub(super) const APPROVAL_WAIT: &str =
-    "ChatGPT is waiting for you to allow or deny a tool call in this chat. Nothing continues until you answer it there.";
-pub(super) const APPROVAL_ANSWERED: &str =
-    "The tool approval ChatGPT asked for in this chat was answered.";
+use std::time::{Duration as Timeout, Instant, SystemTime};
 
 pub(super) struct Profile {
     pub(super) name: &'static str,
@@ -26,19 +23,121 @@ pub(super) struct Result {
 
 #[derive(Default)]
 pub(super) struct Sessions {
-    active: HashSet<String>,
-    inspected: HashMap<String, Inspection>,
+    records: HashMap<String, Record>,
     signed_in: Option<bool>,
     checked_login: Option<Time>,
-    older_cursor: Option<String>,
-    next_older_scan: Option<Time>,
 }
 
-struct Inspection {
-    turn: String,
-    updated: i64,
-    checked: Time,
-    blocker: Option<(Time, &'static str)>,
+struct Record {
+    stamp: (u64, Option<SystemTime>, Option<SystemTime>),
+    session: Session,
+    blocking_error: Option<Time>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Session {
+    title: Option<String>,
+    project_id: Option<String>,
+    conversation_id: Option<String>,
+    active_turn_id: Option<String>,
+    approval_waiting_at: Option<i64>,
+    last_turn_end_at: Option<i64>,
+    last_turn_outcome: Option<String>,
+    browser_recovery_dismissed_at: Option<i64>,
+    finish_turn: Option<Turn>,
+    #[serde(default)]
+    errors: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Turn {
+    turn_id: String,
+    started_at: i64,
+}
+
+impl Session {
+    fn current_turn_start(&self) -> Option<i64> {
+        let turn = self.finish_turn.as_ref()?;
+        (self.active_turn_id.as_ref()? == &turn.turn_id).then_some(turn.started_at)
+    }
+
+    fn blocker(
+        &self,
+        error: Option<Time>,
+        started: Option<Time>,
+        now: Time,
+    ) -> Option<(Time, &'static str)> {
+        let recent = |at| at <= now && now - at <= Duration::hours(24);
+        if self.active_turn_id.is_some() {
+            if self.browser_recovery_dismissed_at.is_some() {
+                return None;
+            }
+            let current = |at: &Time| {
+                *at <= now
+                    && started.is_none_or(|started| *at >= started)
+                    && self
+                        .current_turn_start()
+                        .is_none_or(|start| at.timestamp_millis() >= start)
+                    && self
+                        .last_turn_end_at
+                        .is_none_or(|end| at.timestamp_millis() > end)
+            };
+            let approval = self
+                .approval_waiting_at
+                .and_then(Time::from_timestamp_millis);
+            if let Some(at) = approval.filter(current) {
+                return Some((at, "Waiting for tool approval"));
+            }
+            return error
+                .filter(current)
+                .filter(|at| recent(*at))
+                .map(|at| (at, "Chat error"));
+        }
+        let reason = match self.last_turn_outcome.as_deref()? {
+            "failed" => "Chat error",
+            "stalled" => "Chat stalled",
+            "interrupted" => "Chat interrupted",
+            _ => return None,
+        };
+        let at = Time::from_timestamp_millis(self.last_turn_end_at?)?;
+        recent(at).then_some((at, reason))
+    }
+}
+
+fn stamp(meta: &Metadata) -> (u64, Option<SystemTime>, Option<SystemTime>) {
+    (meta.len(), meta.modified().ok(), meta.created().ok())
+}
+
+fn read_blocking_error(path: &Path, turn: &str) -> io::Result<Option<Time>> {
+    let mut file = File::open(path)?;
+    let len = file.metadata()?.len();
+    // shortcut: the last 256 KiB covers recent blockers; add a journal cursor if older errors need replay.
+    let start = len.saturating_sub(256 * 1024);
+    file.seek(SeekFrom::Start(start))?;
+    let mut tail = Vec::new();
+    file.take(len - start).read_to_end(&mut tail)?;
+    let Some(end) = memchr::memrchr(b'\n', &tail) else {
+        return Ok(None);
+    };
+    let first = if start == 0 {
+        0
+    } else {
+        memchr::memchr(b'\n', &tail).unwrap() + 1
+    };
+    let Some(lines) = tail.get(first..end) else {
+        return Ok(None);
+    };
+    Ok(lines
+        .rsplit(|byte| *byte == b'\n')
+        .filter(|line| memchr::memmem::find(line, b"chat_error").is_some())
+        .filter_map(|line| {
+            serde_json::from_slice::<Value>(line.strip_prefix(b"\xef\xbb\xbf").unwrap_or(line)).ok()
+        })
+        .find(|row| row["kind"] == "chat_error" && row["turnId"] == turn)
+        .filter(|row| row["blocking"] == true && row["recoverable"] != true)
+        .and_then(|row| milliseconds(&row, "time")))
 }
 
 struct Api {
@@ -131,44 +230,6 @@ fn safe_id(id: &str) -> bool {
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
-pub(super) fn approval_since(events: &Value, turn: &str) -> Option<Time> {
-    let newest = array(&events["events"])
-        .iter()
-        .filter(|event| event["turnId"] == turn && event["kind"] == "progress")
-        .filter(|event| {
-            matches!(
-                text(&event["message"], "text"),
-                Some(APPROVAL_WAIT | APPROVAL_ANSWERED)
-            )
-        })
-        .max_by_key(|event| event["seq"].as_u64())?;
-    (newest["message"]["text"] == APPROVAL_WAIT)
-        .then(|| milliseconds(newest, "time"))
-        .flatten()
-}
-
-fn inspect(detail: &Value, events: &Value, now: Time) -> Option<(Time, &'static str)> {
-    if detail["live"]["blocked"] == "blocked" {
-        return None;
-    }
-    let turn = text(&detail["live"], "activeTurnId")?;
-    if let Some(at) = approval_since(events, turn) {
-        return Some((at, "Waiting for tool approval"));
-    }
-    let event = array(&events["events"])
-        .iter()
-        .filter(|row| row["turnId"] == turn && row["kind"] == "chat_error")
-        .max_by_key(|row| row["seq"].as_u64())?;
-    (event["blocking"] == true && event["recoverable"] != true)
-        .then(|| (milliseconds(event, "time").unwrap_or(now), "Chat error"))
-}
-
-fn cursor_valid(cursor: &str) -> bool {
-    cursor
-        .split_once('.')
-        .is_some_and(|(time, id)| time.parse::<u64>().is_ok() && safe_id(id))
-}
-
 #[cfg(windows)]
 fn debug_eval(profile: &Profile, expression: &str) -> Option<Value> {
     let port = profile.debug_port?;
@@ -194,76 +255,64 @@ fn debug_eval(_: &Profile, _: &str) -> Option<Value> {
 }
 
 impl Sessions {
-    fn list(
-        &mut self,
-        api: &Api,
-        now: Time,
-        workers: &[Worker],
-        profile: &Profile,
-    ) -> Option<BTreeMap<String, Value>> {
-        let cutoff = now - Duration::hours(24);
-        let mut rows = BTreeMap::new();
-        let mut page = api.get("/v1/sessions?limit=50")?;
-        let mut known = self.active.clone();
-        known.extend(
-            workers
-                .iter()
-                .filter(|worker| worker.profile == Some(profile.name))
-                .filter_map(|worker| worker.session.clone()),
-        );
-        for _ in 0..100 {
-            let sessions = page["sessions"].as_array()?;
-            let older = sessions
-                .last()
-                .and_then(|row| milliseconds(row, "updatedAt"))
-                .is_some_and(|at| at < cutoff);
-            for row in sessions {
-                if let Some(id) = text(row, "id").filter(|id| safe_id(id)) {
-                    known.remove(id);
-                    if text(row, "activeTurnId").is_some()
-                        || milliseconds(row, "updatedAt").is_some_and(|at| at >= cutoff)
-                    {
-                        rows.insert(id.to_string(), row.clone());
-                    }
-                }
+    // The CoS session APIs can reconcile and rewrite journals or delivery receipts on reads.
+    fn refresh(&mut self, profile: &Profile) -> io::Result<()> {
+        let entries = match fs::read_dir(profile.dir.join("sessions")) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                self.records.clear();
+                return Ok(());
             }
-            let Some(cursor) = text(&page, "nextCursor").filter(|cursor| cursor_valid(cursor))
-            else {
-                break;
+            Err(error) => return Err(error),
+        };
+        let mut previous = std::mem::take(&mut self.records);
+        for entry in entries.filter_map(std::result::Result::ok) {
+            let name = entry.file_name();
+            let Some(id) = name.to_str().filter(|id| safe_id(id)) else {
+                continue;
             };
-            if older {
-                if self.next_older_scan.is_none_or(|next| next <= now) {
-                    if let Some(page) = api.get(&format!(
-                        "/v1/sessions?limit=50&cursor={}",
-                        self.older_cursor.as_deref().unwrap_or(cursor)
-                    )) {
-                        for row in array(&page["sessions"]) {
-                            if let Some(id) = text(row, "id").filter(|id| safe_id(id)) {
-                                known.remove(id);
-                                if text(row, "activeTurnId").is_some() {
-                                    rows.entry(id.to_string()).or_insert_with(|| row.clone());
-                                }
-                            }
-                        }
-                        self.older_cursor = text(&page, "nextCursor")
-                            .filter(|cursor| cursor_valid(cursor))
-                            .map(str::to_string);
-                        if self.older_cursor.is_none() {
-                            self.next_older_scan = Some(now + Duration::minutes(5));
-                        }
-                    }
+            if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+                continue;
+            }
+            let dir = entry.path();
+            let meta = dir.join("meta.json");
+            let old = previous.remove(id);
+            let result = (|| {
+                let stamp = stamp(&fs::metadata(&meta)?);
+                if old.as_ref().is_some_and(|old| old.stamp == stamp) {
+                    return Ok(None);
                 }
-                break;
+                let raw = fs::read_to_string(meta)?;
+                let session: Session = serde_json::from_str(raw.trim_start_matches('\u{feff}'))?;
+                let blocking_error = session
+                    .active_turn_id
+                    .as_deref()
+                    .filter(|_| session.errors > 0)
+                    .and_then(|turn| {
+                        old.as_ref()
+                            .filter(|old| {
+                                old.session.active_turn_id == session.active_turn_id
+                                    && old.session.errors == session.errors
+                            })
+                            .map_or_else(
+                                || {
+                                    read_blocking_error(&dir.join("events.jsonl"), turn)
+                                        .unwrap_or_default()
+                                },
+                                |old| old.blocking_error,
+                            )
+                    });
+                Ok::<_, io::Error>(Some(Record {
+                    stamp,
+                    session,
+                    blocking_error,
+                }))
+            })();
+            if let Some(record) = result.ok().flatten().or(old) {
+                self.records.insert(id.to_string(), record);
             }
-            page = api.get(&format!("/v1/sessions?limit=50&cursor={cursor}"))?;
         }
-        // Keep checking known active chats after they fall out of the recent pages.
-        for id in known.into_iter().filter(|id| safe_id(id.as_str())) {
-            if let Some(detail) = api.get(&format!("/v1/sessions/{id}")) {
-                rows.insert(id, detail["session"].clone());
-            }
-        }
-        Some(rows)
+        Ok(())
     }
 
     pub(super) fn poll(
@@ -308,86 +357,49 @@ impl Sessions {
             self.checked_login = Some(now);
         }
         let check = connection(profile, &health, &status, governor, self.signed_in, now);
-        let Some(rows) = self.list(&api, now, workers, profile) else {
-            return Result {
-                needs: Vec::new(),
-                check: if check.hint.is_some() {
-                    check
-                } else {
-                    Check::problem(
-                        name,
-                        "Sessions unavailable",
-                        "Check Local control API in this CoS profile.",
-                    )
-                },
-            };
-        };
-        let projects = read_json(&profile.dir.join("state/projects.json"));
-        let source = name;
-        let mut needs = Vec::new();
-        self.active.clear();
-        for (id, session) in rows {
-            let turn = text(&session, "activeTurnId");
-            let finding = if let Some(turn) = turn {
-                self.active.insert(id.clone());
-                let updated = session["updatedAt"].as_i64().unwrap_or_default();
-                if self.inspected.get(&id).is_none_or(|old| {
-                    old.turn != turn
-                        || old.updated != updated
-                        || now - old.checked >= Duration::seconds(10)
-                }) {
-                    let blocker = api.get(&format!("/v1/sessions/{id}?live=1")).and_then(
-                        |detail| {
-                            if detail["live"]["activeTurnId"] != turn {
-                                return None;
-                            }
-                            let events = api.get(&format!(
-                                "/v1/sessions/{id}/events?kinds=progress,chat_error&limit=100"
-                            ))?;
-                            let blocker = inspect(&detail, &events, now)?;
-                            if blocker.1 == "Waiting for tool approval" {
-                                let expression = format!(
-                                    "window.api.approvalCard('{id}').then(r => r.ok ? r.data !== null : null)"
-                                );
-                                if debug_eval(profile, &expression)
-                                    .and_then(|value| value.as_bool())
-                                    == Some(false)
-                                {
-                                    return None;
-                                }
-                            }
-                            Some(blocker)
-                        },
-                    );
-                    self.inspected.insert(
-                        id.clone(),
-                        Inspection {
-                            turn: turn.into(),
-                            updated,
-                            checked: now,
-                            blocker,
-                        },
-                    );
+        if self.refresh(profile).is_err() {
+            return if check.hint.is_some() {
+                Result {
+                    needs: Vec::new(),
+                    check,
                 }
-                self.inspected.get(&id).and_then(|old| old.blocker)
             } else {
-                let reason = match text(&session, "lastTurnOutcome") {
-                    Some("failed") => Some("Chat error"),
-                    Some("stalled") => Some("Chat stalled"),
-                    Some("interrupted") => Some("Chat interrupted"),
-                    _ => None,
-                };
-                milliseconds(&session, "lastTurnEndAt")
-                    .zip(reason)
-                    .filter(|(at, _)| *at <= now && now - *at <= Duration::hours(24))
+                report(
+                    "Sessions unavailable",
+                    "Check this CoS profile's session folder.",
+                )
             };
-            let Some((at, reason)) = finding else {
+        }
+        let projects = read_json(&profile.dir.join("state/projects.json"));
+        let blocked = read_json(&profile.dir.join("state/blocked-chats.json"));
+        let blocked: std::collections::HashSet<_> = array(&blocked["entries"])
+            .iter()
+            .filter_map(|row| text(row, "conversationId"))
+            .collect();
+        let started = date(&health, "startedAt");
+        let mut needs = Vec::new();
+        for (id, record) in &self.records {
+            let session = &record.session;
+            if session.active_turn_id.is_some()
+                && session
+                    .conversation_id
+                    .as_deref()
+                    .is_some_and(|id| blocked.contains(id))
+            {
+                continue;
+            }
+            let Some((at, reason)) = session.blocker(record.blocking_error, started, now) else {
                 continue;
             };
+            if reason == "Waiting for tool approval" && status["bridge"]["present"] != true {
+                continue;
+            }
             let worker = workers.iter().find(|worker| {
-                worker.profile == Some(profile.name) && worker.session.as_deref() == Some(&id)
+                worker.profile == Some(profile.name) && worker.session.as_deref() == Some(id)
             });
-            let project = text(&session, "projectId")
+            let project = session
+                .project_id
+                .as_deref()
                 .and_then(|id| array(&projects).iter().find(|project| project["id"] == id))
                 .map(|project| label(project, "name", ""))
                 .filter(|name| !name.is_empty())
@@ -395,15 +407,20 @@ impl Sessions {
                 .unwrap_or_default();
             needs.push(Need {
                 id: format!("cos:{}/{}", profile.name, id),
-                source: source.clone(),
-                title: label(&session, "title", "ChatGPT session"),
+                source: name.clone(),
+                title: super::display(
+                    session
+                        .title
+                        .as_deref()
+                        .filter(|title| !title.trim().is_empty())
+                        .unwrap_or("ChatGPT session"),
+                ),
                 project,
                 at,
                 reason: reason.into(),
-                target: Target::Cos(profile.name, Some(id)),
+                target: Target::Cos(profile.name, Some(id.clone())),
             });
         }
-        self.inspected.retain(|id, _| self.active.contains(id));
         Result { check, needs }
     }
 }
