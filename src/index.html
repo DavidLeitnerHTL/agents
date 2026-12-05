@@ -1,8 +1,25 @@
 <!doctype html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Agents</title></head>
-<body style="background:#16181b;color:#f2f3f5;font-family:'Segoe UI Variable Text','Segoe UI',sans-serif">
-<p>Agents</p>
-<script>window.__TAURI__?.window.getCurrentWindow().show();</script>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Agents</title>
+<link rel="stylesheet" href="app.css">
+</head>
+<body>
+<header class="bar">
+  <div class="states" id="header"></div>
+  <div class="seg" role="group" aria-label="Timeline range">
+    <button data-range="hour" aria-pressed="true">1 hour</button><button data-range="today" aria-pressed="false">Today</button>
+  </div>
+</header>
+<main class="board" id="board">
+  <svg class="edges" id="edges" aria-hidden="true"></svg>
+  <div class="cols" id="cols"></div>
+  <div class="stale" id="stale" hidden><b>Waiting for V-Notch</b><span>The view updates as soon as V-Notch publishes again.</span></div>
+</main>
+<section class="timeline" id="timeline" aria-label="Who worked when"></section>
+<aside class="inspector" id="inspector" aria-live="polite"></aside>
+<script type="module" src="app.js"></script>
 </body>
 </html>

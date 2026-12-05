@@ -1,0 +1,215 @@
+{
+ "schema": 1,
+ "updatedAt": "2026-12-05T17:30:00Z",
+ "actions": {
+  "url": "http://127.0.0.1:47833/vnotch/agents/action",
+  "token": "fixture"
+ },
+ "limits": {
+  "claude": {
+   "fiveHour": 34,
+   "resetsAt": "2026-12-05T17:20:00Z",
+   "week": 73,
+   "weekResetsAt": "2026-12-08T19:00:00Z"
+  },
+  "codexA": {
+   "fiveHour": 38,
+   "resetsAt": "2026-12-05T18:22:00Z",
+   "week": 79,
+   "weekResetsAt": "2026-12-10T08:17:00Z"
+  },
+  "codexB": {
+   "fiveHour": 18,
+   "resetsAt": "2026-12-05T20:24:00Z",
+   "week": 78,
+   "weekResetsAt": "2026-12-10T07:54:00Z"
+  }
+ },
+ "claude": [
+  {
+   "id": "c1",
+   "title": "Rework agents tab",
+   "project": "V-Notch",
+   "model": "Opus 5.5",
+   "effort": "xhigh",
+   "state": "run",
+   "startedAt": "2026-12-05T17:18:00Z",
+   "lastToolAt": "2026-12-05T17:29:50Z",
+   "transcriptPath": "C:/Users/me/.claude/projects/v-notch/c1.jsonl"
+  },
+  {
+   "id": "c2",
+   "title": "Deploy script",
+   "project": "pi-dashboard",
+   "model": "Opus 5.5",
+   "effort": "high",
+   "state": "wait",
+   "startedAt": "2026-12-05T16:51:00Z",
+   "lastToolAt": "2026-12-05T17:28:15Z",
+   "transcriptPath": "C:/Users/me/.claude/projects/pi/c2.jsonl"
+  }
+ ],
+ "agents": {
+  "codexA": {
+   "state": "idle",
+   "limitedUntil": null,
+   "job": null,
+   "last": {
+    "id": "codex-a3",
+    "title": "House windows v5 v6",
+    "project": "3D-Models",
+    "startedAt": "2026-12-05T14:18:00Z",
+    "endedAt": "2026-12-05T14:31:00Z",
+    "outcome": "crashed"
+   }
+  },
+  "codexB": {
+   "state": "run",
+   "limitedUntil": null,
+   "job": {
+    "id": "codex-b3",
+    "title": "House windows v5 v6 b",
+    "project": "3D-Models",
+    "model": "GPT-6.2 Sol",
+    "effort": "high",
+    "startedAt": "2026-12-05T17:05:00Z",
+    "lastToolAt": "2026-12-05T17:25:48Z",
+    "round": null,
+    "of": null
+   },
+   "last": {
+    "id": "codex-b2",
+    "title": "Garage 2003 data",
+    "project": "3D-Models",
+    "startedAt": "2026-12-05T16:20:00Z",
+    "endedAt": "2026-12-05T16:33:00Z",
+    "outcome": "ok"
+   }
+  },
+  "cosA": {
+   "state": "run",
+   "limitedUntil": null,
+   "job": {
+    "id": "chat-a1",
+    "title": "Review lamp model",
+    "project": "3D-Models",
+    "model": "GPT-6.2",
+    "effort": "high",
+    "startedAt": "2026-12-05T17:23:38Z",
+    "lastToolAt": null,
+    "round": 3,
+    "of": 8
+   },
+   "last": null
+  },
+  "cosB": {
+   "state": "ready",
+   "limitedUntil": null,
+   "job": null,
+   "last": {
+    "id": "chat-b2",
+    "title": "Pi deploy check",
+    "project": "pi-dashboard",
+    "startedAt": "2026-12-05T13:02:00Z",
+    "endedAt": "2026-12-05T13:20:00Z",
+    "outcome": "ok"
+   }
+  }
+ },
+ "supervisor": {
+  "findingsToday": 3,
+  "open": [
+   "Lamp model: base too thin",
+   "Lamp model: shade clips"
+  ]
+ },
+ "queue": 0,
+ "runsToday": {
+  "claude": [],
+  "codexA": [
+   {
+    "id": "codex-a1",
+    "title": "Lamp model v4",
+    "project": "3D-Models",
+    "startedAt": "2026-12-05T09:10:00Z",
+    "endedAt": "2026-12-05T09:19:00Z",
+    "outcome": "ok"
+   },
+   {
+    "id": "codex-a2",
+    "title": "Shelf export",
+    "project": "3D-Models",
+    "startedAt": "2026-12-05T16:42:00Z",
+    "endedAt": "2026-12-05T16:59:00Z",
+    "outcome": "ok"
+   },
+   {
+    "id": "codex-a3",
+    "title": "House windows v5 v6",
+    "project": "3D-Models",
+    "startedAt": "2026-12-05T14:18:00Z",
+    "endedAt": "2026-12-05T14:31:00Z",
+    "outcome": "crashed"
+   }
+  ],
+  "codexB": [
+   {
+    "id": "codex-b1",
+    "title": "Roof tiles",
+    "project": "3D-Models",
+    "startedAt": "2026-12-05T11:00:00Z",
+    "endedAt": "2026-12-05T11:08:00Z",
+    "outcome": "ok"
+   },
+   {
+    "id": "codex-b2",
+    "title": "Garage 2003 data",
+    "project": "3D-Models",
+    "startedAt": "2026-12-05T16:38:00Z",
+    "endedAt": "2026-12-05T16:51:00Z",
+    "outcome": "ok"
+   }
+  ],
+  "cosA": [],
+  "cosB": [
+   {
+    "id": "chat-b1",
+    "title": "Agents tab mockup",
+    "project": "V-Notch",
+    "startedAt": "2026-12-05T12:10:00Z",
+    "endedAt": "2026-12-05T12:31:00Z",
+    "outcome": "ok"
+   },
+   {
+    "id": "chat-b2",
+    "title": "Pi deploy check",
+    "project": "pi-dashboard",
+    "startedAt": "2026-12-05T13:02:00Z",
+    "endedAt": "2026-12-05T13:20:00Z",
+    "outcome": "ok"
+   }
+  ]
+ },
+ "claudeSpans": [
+  {
+   "id": "c1",
+   "from": "2026-12-05T16:31:00Z",
+   "to": "2026-12-05T16:40:00Z"
+  },
+  {
+   "id": "c1",
+   "from": "2026-12-05T16:45:00Z",
+   "to": "2026-12-05T17:02:00Z"
+  },
+  {
+   "id": "c2",
+   "from": "2026-12-05T16:51:00Z",
+   "to": "2026-12-05T17:05:00Z"
+  },
+  {
+   "id": "c1",
+   "from": "2026-12-05T17:18:00Z",
+   "to": null
+  }
+ ]
+}
