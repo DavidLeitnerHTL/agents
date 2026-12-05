@@ -1,7 +1,119 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod actions;
+mod snapshot;
+mod watch;
+
+use serde_json::Value;
+use std::sync::mpsc;
+use std::sync::Arc;
+use std::time::Duration;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+
+type SharedStore = Arc<watch::Store>;
+
+#[tauri::command]
+fn get_snapshot(store: tauri::State<'_, SharedStore>) -> Option<Value> {
+    store.refresh();
+    store.last_good()
+}
+
+#[tauri::command]
+async fn action(kind: String, id: String, store: tauri::State<'_, SharedStore>) -> Result<(), String> {
+    let snapshot = store.last_good().ok_or("Waiting for V-Notch")?;
+    let field = |pointer: &str| snapshot.pointer(pointer).and_then(Value::as_str).map(str::to_string);
+    let url = field("/actions/url").ok_or("V-Notch did not publish actions")?;
+    let token = field("/actions/token").ok_or("V-Notch did not publish actions")?;
+    tauri::async_runtime::spawn_blocking(move || actions::post(&url, &token, &kind, &id))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+fn show_main(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn toggle_main(app: &AppHandle) {
+    match app.get_webview_window("main") {
+        Some(window) if window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false) => {
+            let _ = window.hide();
+        }
+        _ => show_main(app),
+    }
+}
+
+/// Re-reads the snapshot shortly after the folder changes, and every 5 s as a backstop.
+fn watch_snapshot(app: AppHandle, store: SharedStore) {
+    let (tx, rx) = mpsc::channel::<()>();
+    let path = snapshot::default_path();
+    let watcher = path.parent().filter(|dir| dir.is_dir()).and_then(|dir| {
+        use notify::Watcher;
+        let name = path.file_name().map(|n| n.to_owned());
+        let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+            if let Ok(event) = event {
+                if event.paths.iter().any(|p| p.file_name() == name.as_deref()) {
+                    let _ = tx.send(());
+                }
+            }
+        }).ok()?;
+        watcher.watch(dir, notify::RecursiveMode::NonRecursive).ok()?;
+        Some(watcher)
+    });
+    std::thread::spawn(move || {
+        let _keep_alive = watcher;
+        loop {
+            if rx.recv_timeout(Duration::from_secs(5)).is_ok() {
+                std::thread::sleep(Duration::from_millis(150));
+                while rx.try_recv().is_ok() {}
+            }
+            if let Some(fresh) = store.refresh() {
+                let _ = app.emit("snapshot", fresh);
+            }
+        }
+    });
+}
+
 fn main() {
+    let store: SharedStore = Arc::new(watch::Store::new(snapshot::default_path()));
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .manage(store.clone())
+        .invoke_handler(tauri::generate_handler![get_snapshot, action])
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .setup(move |app| {
+            let show = MenuItem::with_id(app, "show", "Show Agents", true, None::<&str>)?;
+            let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
+            let menu = Menu::with_items(app, &[&show, &quit])?;
+            TrayIconBuilder::with_id("agents")
+                .icon(app.default_window_icon().cloned().expect("the app has an icon"))
+                .tooltip("Agents")
+                .menu(&menu)
+                .show_menu_on_left_click(false)
+                .on_menu_event(|app, event| match event.id.as_ref() {
+                    "show" => show_main(app),
+                    "quit" => app.exit(0),
+                    _ => {}
+                })
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = event {
+                        toggle_main(tray.app_handle());
+                    }
+                })
+                .build(app)?;
+            watch_snapshot(app.handle().clone(), store);
+            Ok(())
+        })
         .run(tauri::generate_context!())
         .expect("Agents failed to start");
 }
