@@ -2,6 +2,7 @@ import { viewModel, timeLabel, shiftTimes } from './model.js';
 import { boardHtml, headerHtml, timelineHtml, inspectorHtml, COLORS } from './render.js';
 import { enablePan } from './pan-view.js';
 import { progressText, usageHtml } from './usage-view.js';
+import { connectionsHtml, historyHtml, needsHtml } from './activity-view.js';
 
 const tauri = window.__TAURI__;
 const $ = id => document.getElementById(id);
@@ -13,10 +14,16 @@ enablePan($('viewport'), $('stage'), $('recenter'), () => motion.matches || prev
 const state = {
   snapshot: null, range: 'hour', selected: null, error: null, first: true, wasStale: null,
   view: 'live', usageRange: '30d', usage: null,
+  activity: null, activitySection: 'now', activityDay: null, activityEvents: null,
 };
 let edges = [];
 let liveFrame;
 let usageRequest = 0;
+let activityRequest = 0;
+let historyRequest = 0;
+const openedNeeds = new Set();
+const pendingNeeds = new Set();
+const needErrors = new Map();
 
 const vmNow = () => viewModel(state.snapshot, Date.now(), state.range);
 
@@ -181,18 +188,123 @@ async function loadUsage() {
   }
 }
 
+function renderActivity() {
+  if (state.view !== 'activity') return;
+  const history = state.activitySection === 'history';
+  const title = history ? 'Alert history' : 'Needs You';
+  const list = $('activity-list');
+  $('activity-title').textContent = title;
+  $('activity').setAttribute('aria-label', title);
+  for (const b of $('activity-tabs').querySelectorAll('button'))
+    b.setAttribute('aria-pressed', String(b.dataset.activity === state.activitySection));
+  const notice = $('history-status');
+  notice.hidden = !history || !state.activity?.historyError;
+  notice.textContent = notice.hidden ? '' : 'Some local history could not be read or saved.';
+  const focused = document.activeElement;
+  const focusId = focused?.dataset.need;
+  const focusedDay = list.contains(focused) && focused.tagName === 'SELECT';
+  if (!state.activity) {
+    list.innerHTML = '<p class="activity-empty">Checking activity…</p>';
+  } else if (history) {
+    const days = state.activity.days;
+    list.innerHTML = historyHtml(days, state.activityDay, days.length ? state.activityEvents : []);
+    if (focusedDay) list.querySelector('select')?.focus({ preventScroll: true });
+  } else {
+    list.innerHTML = needsHtml(state.activity.needs, openedNeeds, needErrors, pendingNeeds);
+    if (focusId) [...list.querySelectorAll('[data-need]')].find(b => b.dataset.need === focusId)?.focus({ preventScroll: true });
+  }
+}
+
+async function loadHistory() {
+  if (!tauri || state.view !== 'activity' || state.activitySection !== 'history') return;
+  const day = state.activityDay;
+  if (!day) return;
+  const request = ++historyRequest;
+  try {
+    const rows = await tauri.core.invoke('activity_day', { day });
+    if (request !== historyRequest || state.activityDay !== day) return;
+    state.activityEvents = rows;
+    renderActivity();
+  } catch {
+    if (request !== historyRequest || state.activityDay !== day) return;
+    state.activityEvents = [];
+    if (state.activitySection === 'history') {
+      renderActivity();
+      $('history-status').hidden = false;
+      $('history-status').textContent = 'This day could not be loaded.';
+    }
+  }
+}
+
+async function loadActivity() {
+  const request = ++activityRequest;
+  let data;
+  try {
+    data = await tauri.core.invoke('activity_dashboard');
+  } catch {
+    if (request !== activityRequest) return;
+    data = { needs: [], days: [], checks: [{ name: 'Agents', status: 'Activity unavailable', hint: 'Reopen Agents.' }], historyError: true };
+  }
+  if (request !== activityRequest || !data) return;
+  const previous = state.activity;
+  state.activity = data;
+  const available = new Set(data.needs.map(row => row.id));
+  for (const id of openedNeeds) if (!available.has(id)) openedNeeds.delete(id);
+  for (const id of needErrors.keys()) if (!available.has(id)) needErrors.delete(id);
+  const problems = data.checks.filter(row => row.hint).length;
+  $('connection-count').textContent = problems || '';
+  $('connections').dataset.status = problems ? 'problem' : data.checks.length ? 'ok' : '';
+  $('connection-panel').innerHTML = connectionsHtml(data.checks);
+  const followLatest = !state.activityDay || state.activityDay === previous?.days[0];
+  if (followLatest || !data.days.includes(state.activityDay)) {
+    const day = data.days[0] ?? null;
+    if (state.activityDay !== day) state.activityEvents = null;
+    state.activityDay = day;
+  }
+  renderActivity();
+  if (state.activityEvents === null || previous?.historyRevision !== data.historyRevision) loadHistory();
+}
+
+async function openNeed(id) {
+  const row = state.activity?.needs.find(row => row.id === id);
+  if (!row || pendingNeeds.has(id)) return;
+  if (row.action === 'details') {
+    if (!openedNeeds.delete(id)) openedNeeds.add(id);
+    renderActivity();
+    return;
+  }
+  pendingNeeds.add(id);
+  needErrors.delete(id);
+  renderActivity();
+  try {
+    if (!tauri) throw 'Actions work in the app only.';
+    await tauri.core.invoke('activity_open', { id });
+  } catch (error) {
+    needErrors.set(id, String(error));
+  } finally {
+    pendingNeeds.delete(id);
+    renderActivity();
+  }
+}
+
 function setView(view) {
-  state.view = view === 'tokens' ? 'tokens' : 'live';
+  state.view = ['tokens', 'activity'].includes(view) ? view : 'live';
   const tokens = state.view === 'tokens';
+  const activity = state.view === 'activity';
   try { localStorage.setItem('agents.view', state.view); } catch {}
   document.body.classList.toggle('view-tokens', tokens);
+  document.body.classList.toggle('view-activity', activity);
   for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === state.view));
-  for (const id of ['header', 'live-range', 'board', 'timeline', 'inspector']) $(id).hidden = tokens;
+  for (const id of ['header', 'live-range', 'board', 'timeline', 'inspector']) $(id).hidden = state.view !== 'live';
   for (const id of ['usage-status', 'usage-range', 'tokens']) $(id).hidden = !tokens;
+  for (const id of ['activity-tabs', 'activity']) $(id).hidden = !activity;
   cancelAnimationFrame(liveFrame);
   if (tokens) {
     if (!state.usage) showUsageStatus(progressText(null, true));
     loadUsage();
+  } else if (activity) {
+    renderActivity();
+    loadHistory();
   } else {
     render();
     if (!reduced && !preview.static) liveFrame = requestAnimationFrame(loop);
@@ -200,6 +312,34 @@ function setView(view) {
 }
 
 for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
+for (const b of $('activity-tabs').querySelectorAll('button')) b.addEventListener('click', () => {
+  state.activitySection = b.dataset.activity;
+  $('activity').scrollTop = 0;
+  renderActivity();
+  loadHistory();
+});
+$('activity-list').addEventListener('click', event => {
+  const button = event.target.closest('[data-need]');
+  if (button) openNeed(button.dataset.need);
+});
+$('activity-list').addEventListener('change', event => {
+  if (event.target.tagName !== 'SELECT') return;
+  state.activityDay = event.target.value;
+  state.activityEvents = null;
+  $('activity').scrollTop = 0;
+  renderActivity();
+  loadHistory();
+});
+document.addEventListener('click', event => {
+  if (!$('connections').contains(event.target)) $('connections').open = false;
+});
+$('connections').addEventListener('keydown', event => {
+  if (event.key === 'Escape' && $('connections').open) {
+    event.stopPropagation();
+    $('connections').open = false;
+    $('connections').querySelector('summary').focus();
+  }
+});
 for (const b of $('usage-range').querySelectorAll('button')) b.addEventListener('click', () => {
   state.usageRange = b.dataset.range;
   for (const x of $('usage-range').querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
@@ -214,11 +354,17 @@ async function start() {
       if (state.view === 'tokens') showUsageStatus(progressText(event.payload, !state.usage?.lastScan));
     });
     await tauri.event.listen('usage-scan-finished', () => loadUsage());
+    await tauri.event.listen('activity-changed', loadActivity);
+    loadActivity();
   } else {
     // Browser preview: index.html?fixture=busy, times moved to now.
     const name = new URLSearchParams(location.search).get('fixture') ?? 'busy';
     const raw = await (await fetch(`fixtures/${name}.json`)).json();
     state.snapshot = shiftTimes(raw, Date.now());
+    state.activity = { days: [], checks: [], needs: (state.snapshot.claude ?? []).filter(session => session.state === 'wait')
+      .map(session => ({ ...session, at: session.lastToolAt ?? session.startedAt, source: 'Claude',
+        reason: 'Waiting for input or permission', action: 'focus' })) };
+    $('connection-panel').textContent = 'Connections are checked in the app.';
     const sel = new URLSearchParams(location.search).get('sel');
     if (sel) state.selected = sel;
   }

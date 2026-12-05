@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod actions;
+mod activity;
 mod snapshot;
 mod usage;
 mod watch;
@@ -53,7 +54,7 @@ fn toggle_main(app: &AppHandle) {
 }
 
 /// Re-reads the snapshot shortly after the folder changes, and every 5 s as a backstop.
-fn watch_snapshot(app: AppHandle, store: SharedStore) {
+fn watch_snapshot(app: AppHandle, store: SharedStore, activity: mpsc::Sender<Value>) {
     let (tx, rx) = mpsc::channel::<()>();
     let path = snapshot::default_path();
     let watcher = path.parent().filter(|dir| dir.is_dir()).and_then(|dir| {
@@ -77,7 +78,9 @@ fn watch_snapshot(app: AppHandle, store: SharedStore) {
                 while rx.try_recv().is_ok() {}
             }
             if let Some(fresh) = store.refresh() {
-                let _ = app.emit("snapshot", snapshot::for_window(fresh));
+                let fresh = snapshot::for_window(fresh);
+                let _ = activity.send(fresh.clone());
+                let _ = app.emit("snapshot", fresh);
             }
         }
     });
@@ -93,6 +96,7 @@ fn main() {
     }
     let store: SharedStore = Arc::new(watch::Store::new(snapshot::default_path()));
     let usage_store = Arc::new(usage::Store::default());
+    let activity_store = Arc::new(activity::Store::default());
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(
@@ -102,7 +106,11 @@ fn main() {
         )
         .manage(store.clone())
         .manage(usage_store.clone())
-        .invoke_handler(tauri::generate_handler![get_snapshot, action, usage::usage_summary])
+        .manage(activity_store.clone())
+        .invoke_handler(tauri::generate_handler![
+            get_snapshot, action, usage::usage_summary, activity::activity_dashboard,
+            activity::activity_day, activity::activity_open
+        ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
@@ -130,8 +138,10 @@ fn main() {
                     }
                 })
                 .build(app)?;
-            watch_snapshot(app.handle().clone(), store);
+            let (activity_updates, updates) = mpsc::channel();
+            watch_snapshot(app.handle().clone(), store.clone(), activity_updates);
             usage::start(app.handle().clone(), usage_store);
+            activity::start(app.handle().clone(), activity_store, store, updates);
             Ok(())
         })
         .run(tauri::generate_context!())

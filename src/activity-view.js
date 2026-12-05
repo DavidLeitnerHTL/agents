@@ -1,0 +1,64 @@
+import { clock } from './model.js';
+import { esc } from './render.js';
+
+const dayFormat = new Intl.DateTimeFormat('en-US', {
+  weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
+});
+const resetFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const eventLabels = { waiting: 'Waiting', finished: 'Finished', failed: 'Failed', reset: 'Limit reset', fallback: 'Fallback to CoS' };
+const actions = { focus: 'Focus', cos: 'Focus CoS', details: 'Open details' };
+
+function time(at, format = clock) {
+  return Number.isFinite(Date.parse(at))
+    ? `<time class="num" datetime="${esc(at)}" title="${esc(resetFormat.format(new Date(at)))}">${esc(format(at))}</time>`
+    : '';
+}
+
+const meta = (row, fallback = '') => [row.project || fallback, row.source].filter(Boolean).map(esc).join(' · ');
+
+export function needsHtml(rows, opened = new Set(), errors = new Map(), pending = new Set()) {
+  return rows.length ? `<ul class="activity-list">${rows.map(row => {
+    const show = opened.has(row.id);
+    const action = actions[row.action] ?? actions.details;
+    return `<li class="activity-row row">
+      <div class="activity-main">
+        <h2>${esc(row.title)}</h2>
+        <p>${meta(row, 'No project')}</p>
+        ${show ? `<p class="activity-detail">${esc(row.detail)}</p>` : ''}
+        ${errors.has(row.id) ? `<p class="tone-alert" role="status">${esc(errors.get(row.id))}</p>` : ''}
+      </div>
+      <div class="activity-state">
+        <p class="${row.reason.startsWith('Waiting') ? 'tone-wait' : ''}">${esc(row.reason)}</p>
+        ${time(row.at, at => resetFormat.format(new Date(at)))}
+      </div>
+      <button type="button" class="btn" data-need="${esc(row.id)}"
+        ${row.action === 'details' ? `aria-expanded="${show}"` : ''}${pending.has(row.id) ? ' disabled' : ''}>
+        ${show ? 'Close details' : action}
+      </button>
+    </li>`;
+  }).join('')}</ul>` : '<p class="activity-empty">Nothing needs you</p>';
+}
+
+export function historyHtml(days, selected, rows) {
+  const options = [...days].sort().reverse().map(day =>
+    `<option value="${esc(day)}"${day === selected ? ' selected' : ''}>${esc(dayFormat.format(new Date(`${day}T00:00:00Z`)))}</option>`).join('');
+  const list = rows === null ? '<p class="activity-empty">Loading history…</p>'
+    : rows.length ? `<ul class="activity-list activity-log">${rows.map(row => `<li class="activity-row row">
+      <div class="activity-main"><h2>${esc(row.title)}</h2><p>${meta(row)}</p></div>
+      <p class="activity-event ${row.kind === 'failed' ? 'tone-alert' : row.kind === 'waiting' ? 'tone-wait' : ''}">
+        ${esc(eventLabels[row.kind] ?? row.kind)}
+      </p>
+      ${time(row.at)}
+    </li>`).join('')}</ul>` : '<p class="activity-empty">No alerts recorded</p>';
+  return `${options ? `<label class="activity-day">Day <select>${options}</select></label>` : ''}${list}`;
+}
+
+export function connectionsHtml(checks) {
+  return checks.length ? `<ul class="connection-list">
+    ${checks.map(check => `<li>
+      <div><b>${esc(check.name)}</b> <span class="${check.hint ? 'tone-wait' : ''}">${esc(check.status)}
+        ${check.until ? `until ${time(check.until, at => resetFormat.format(new Date(at)))}` : ''}</span></div>
+      ${check.hint ? `<p>${esc(check.hint)}</p>` : ''}
+    </li>`).join('')}
+  </ul>` : '<p class="connection-empty">Checking connections…</p>';
+}

@@ -6,6 +6,17 @@ reviewer, with the usage limit of every account.
 The Live tab shows what [V-Notch](https://github.com/DavidLeitnerHTL/V-Notch) publishes in `%LOCALAPPDATA%\V-Notch\agents.json` and sends actions (focus, open the
 transcript, stop) back to V-Notch's loopback server. Without V-Notch running, Live waits.
 
+Select **Needs You → Now** for Claude prompts, CoS approvals and errors, and Orchestra failures and
+supervisor findings. Use the action on a row to return to the session or open the worker's details.
+Failures stay in the list for up to 24 hours and clear sooner when a newer run for the same task succeeds.
+
+Select **Needs You → History** and pick a day to browse waits, completions, failures, limit resets and
+Codex fallbacks to CoS. Agents backfills Orchestra receipts from its log and stores history in
+`%LOCALAPPDATA%\Agents\activity\history.json`. Snapshot activity is recorded while Agents is running,
+including while its window is hidden to the tray.
+
+Open **Connections** in the header to check V-Notch, both CoS profiles and Codex reset times.
+
 The Tokens tab reads local Claude and Codex transcripts in the background and stores their usage in
 `%LOCALAPPDATA%\Agents\usage` so imported history survives transcript cleanup. CoS tool-session and visible-text
 estimates appear separately from the recorded totals. Source coverage shows the dates available to the ledger.
