@@ -121,7 +121,10 @@ export function inspectorHtml(vm, key, error) {
     const job = n.job ? `<h3>Now</h3><div class="item"><div class="title">${esc(n.job.title)}</div>
         <div class="meta"><span>${esc([n.job.project, ...n.chips].join('  '))}</span>${timeSpan(n.job, vm.nowMs)}</div>
         ${buttons(n.job.id, [['focus', 'Open'], ['transcript', 'Transcript'], ['stop', 'Stop']])}</div>` : '';
-    body = job + `<h3>Today</h3>` + (runs.slice().reverse().map(runRow).join('') || '<p class="empty">No finished runs today.</p>');
+    const shown = runs.slice(-8).reverse();
+    const more = runs.length - shown.length;
+    body = job + `<h3>Today</h3>` + (shown.map(runRow).join('') || '<p class="empty">No finished runs today.</p>') +
+      (more > 0 ? `<p class="empty">${more} more today</p>` : '');
   }
   const err = error ? `<p class="action-error" role="alert">${esc(error)}</p>` : '';
   return `${close}<h2>${glyph[n.kind](color, 20)}${esc(n.name)}</h2>${sub ? `<p class="sub">${sub}</p>` : ''}${stats}${err}<div class="scroll">${body}</div>`;

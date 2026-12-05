@@ -96,6 +96,18 @@ test('shiftTimes moves a fixture to now', () => {
   assert.equal(shifted.claude[0].startedAt, '2026-12-05T17:19:00.000Z');
 });
 
+test('inspector lists the newest 8 runs and counts the rest', () => {
+  const s = fixture('busy');
+  s.runsToday.cosB = Array.from({ length: 20 }, (_, i) => ({ id: `r${i}`, title: `Job ${i}`, project: 'P',
+    startedAt: `2026-12-05T1${Math.floor(i / 6)}:${String((i % 6) * 10).padStart(2, '0')}:00Z`,
+    endedAt: `2026-12-05T1${Math.floor(i / 6)}:${String((i % 6) * 10 + 5).padStart(2, '0')}:00Z`, outcome: 'ok' }));
+  const html = inspectorHtml(viewModel(s, NOW), 'cosB', null);
+  assert.equal((html.match(/class="run"/g) ?? []).length, 8);
+  assert.match(html, /Job 19/);
+  assert.doesNotMatch(html, /Job 11</);
+  assert.match(html, /12 more today/);
+});
+
 test('action error shown', () => {
   const vm = viewModel(fixture('busy'), NOW);
   assert.match(inspectorHtml(vm, 'codexB', 'Already finished'), /Already finished/);
