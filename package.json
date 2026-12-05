@@ -1,0 +1,13 @@
+{
+  "name": "agents",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "tauri": "tauri",
+    "test": "node --test src/"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2"
+  }
+}
