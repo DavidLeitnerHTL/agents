@@ -84,7 +84,9 @@ function ranking(title, rows, dimension) {
 function coverage(data) {
   return `<footer class="usage-coverage"><details data-usage-detail="coverage"><summary>Source coverage</summary>
     <ul>${data.coverage.map(row => {
-      const source = row.source === 'claude' ? 'Claude' : row.source === 'codex' ? `Codex · Slot ${row.account}` : `CoS · Profile ${row.account} · ${estimates[row.source]}`;
+      const source = row.source === 'claude' ? 'Claude' : row.source === 'codex'
+        ? (row.account ? `Codex · Slot ${row.account}` : 'Codex')
+        : `CoS · Profile ${row.account} · ${estimates[row.source]}`;
       const range = row.first === row.last ? dayLabel(row.first) : `${dayLabel(row.first)} – ${dayLabel(row.last)}`;
       return `<li><span>${esc(source)}</span><span>${range}</span></li>`;
     }).join('') || '<li>Waiting for local usage records.</li>'}</ul>

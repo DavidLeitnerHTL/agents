@@ -21,7 +21,7 @@ const WINDOW_STATE: StateFlags =
 #[tauri::command]
 fn get_snapshot(store: tauri::State<'_, SharedStore>) -> Option<Value> {
     store.refresh();
-    store.last_good()
+    store.last_good().map(snapshot::for_window)
 }
 
 #[tauri::command]
@@ -77,7 +77,7 @@ fn watch_snapshot(app: AppHandle, store: SharedStore) {
                 while rx.try_recv().is_ok() {}
             }
             if let Some(fresh) = store.refresh() {
-                let _ = app.emit("snapshot", fresh);
+                let _ = app.emit("snapshot", snapshot::for_window(fresh));
             }
         }
     });

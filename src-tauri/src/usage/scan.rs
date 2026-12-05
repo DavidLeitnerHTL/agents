@@ -107,7 +107,7 @@ fn transcripts(paths: &Paths, unreadable: &mut usize) -> Vec<Transcript> {
     });
     files.sort_by(|a, b| a.path.cmp(&b.path));
     let accounts = paths.home.join(".claude/orchestra/codex-accounts.json");
-    let slots: Vec<Account> = match fs::read(&accounts) {
+    let mut slots: Vec<Account> = match fs::read(&accounts) {
         Ok(bytes) => {
             match serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes)) {
                 Ok(slots) => slots,
@@ -123,6 +123,12 @@ fn transcripts(paths: &Paths, unreadable: &mut usize) -> Vec<Transcript> {
             Vec::new()
         }
     };
+    if slots.is_empty() {
+        slots.push(Account {
+            name: String::new(),
+            home: paths.home.join(".codex"),
+        });
+    }
     let mut roots = Vec::new();
     for slot in slots {
         let home = slot

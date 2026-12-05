@@ -299,17 +299,22 @@ pub(super) fn resolve(ledger: &mut Ledger) -> usize {
         }
         for id in ready {
             let mut thread = ledger.threads.remove(&id).unwrap();
-            for event in std::mem::take(&mut thread.pending) {
-                thread.remember(&event);
-                let inherited = thread.parents.iter().any(|parent| {
+            let pending = std::mem::take(&mut thread.pending);
+            // A shared cumulative checkpoint covers the whole earlier prefix of its epoch.
+            for event in &pending {
+                if thread.parents.iter().any(|parent| {
                     ledger
                         .threads
                         .get(parent)
-                        .is_some_and(|p| p.matches(&event))
-                });
-                if !inherited {
-                    thread.count(&event, &mut ledger.recorded);
+                        .is_some_and(|p| p.matches(event))
+                }) {
+                    let high_water = thread.high_water.entry(event.epoch).or_default();
+                    *high_water = high_water.maximum(event.total);
                 }
+            }
+            for event in pending {
+                thread.remember(&event);
+                thread.count(&event, &mut ledger.recorded);
             }
             ledger.threads.insert(id, thread);
         }

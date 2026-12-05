@@ -161,12 +161,21 @@ async function loadUsage() {
     const panel = $('tokens');
     const expanded = new Set([...panel.querySelectorAll('details[open]')].map(el => el.dataset.usageDetail));
     const scrollTop = panel.scrollTop;
-    const chartScroll = panel.querySelector('.usage-chart-scroll')?.scrollLeft ?? 0;
+    const oldChart = panel.querySelector('.usage-chart-scroll');
+    const chartScroll = oldChart?.scrollLeft ?? 0;
+    const focused = document.activeElement;
+    const focusedDetail = focused?.closest('details')?.dataset.usageDetail;
     panel.innerHTML = usageHtml(data);
-    for (const el of panel.querySelectorAll('details')) el.open = expanded.has(el.dataset.usageDetail);
+    for (const el of panel.querySelectorAll('details')) {
+      el.open = expanded.has(el.dataset.usageDetail);
+      if (el.dataset.usageDetail === focusedDetail) el.querySelector('summary').focus({ preventScroll: true });
+    }
     panel.scrollTop = scrollTop;
     const chart = panel.querySelector('.usage-chart-scroll');
-    if (chart) chart.scrollLeft = chartScroll;
+    if (chart) {
+      chart.scrollLeft = chartScroll;
+      if (oldChart && focused === oldChart) chart.focus({ preventScroll: true });
+    }
   } catch (error) {
     if (request === usageRequest && state.view === 'tokens') showUsageStatus('Usage is unavailable', String(error));
   }

@@ -35,6 +35,13 @@ pub fn read(path: &Path) -> Result<Value, SnapshotError> {
     }
 }
 
+pub fn for_window(mut value: Value) -> Value {
+    if let Some(token) = value.pointer_mut("/actions/token") {
+        *token = Value::String(String::new());
+    }
+    value
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -45,6 +52,18 @@ pub(crate) mod tests {
         let dir = std::env::temp_dir().join(format!("agents-test-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
         std::fs::create_dir_all(&dir).unwrap();
         dir.join(name)
+    }
+
+    #[test]
+    fn redacts_the_action_token_from_the_window_snapshot() {
+        let raw = serde_json::json!({"schema": 1, "queue": 2, "actions": {
+            "url": "http://127.0.0.1:1234/action", "token": "test-secret"
+        }});
+        let visible = for_window(raw.clone());
+        assert_eq!(visible["actions"]["token"], "");
+        assert_eq!(visible["actions"]["url"], raw["actions"]["url"]);
+        assert_eq!(visible["queue"], raw["queue"]);
+        assert_eq!(raw["actions"]["token"], "test-secret");
     }
 
     #[test]

@@ -131,6 +131,50 @@ fn incremental_append_updates_a_stream_and_survives_deleted_or_replaced_files() 
 }
 
 #[test]
+fn codex_reads_the_default_home_without_configured_slots() {
+    let (_dir, paths) = fixture();
+    append(
+        &paths.home.join(".codex/sessions/rollout-one.jsonl"),
+        &[meta("thread"), count(100, 40, 20, 5)],
+    );
+    let result = scan(&paths, |_| {}).unwrap();
+    assert_eq!(result.totals(Source::Codex).total(), 120);
+    assert_eq!(result.rows[0].bucket.account, "");
+}
+
+#[test]
+fn codex_fork_skips_the_prefix_before_the_last_shared_checkpoint() {
+    let (_dir, paths) = fixture();
+    let shared = count(100, 20, 30, 0);
+    append(
+        &rollout(&paths, "a", "sessions/rollout-parent.jsonl"),
+        &[meta("parent"), context("shared", "sol"), shared.clone()],
+    );
+    let mut child = meta("child");
+    child["payload"]["forked_from_id"] = json!("parent");
+    let child_rows = [
+        child,
+        context("shared", "sol"),
+        count(30, 0, 5, 0),
+        shared,
+        context("child", "astra"),
+        count(160, 40, 40, 2),
+    ];
+    append(
+        &rollout(&paths, "a", "sessions/rollout-child.jsonl"),
+        &child_rows,
+    );
+    append(
+        &rollout(&paths, "a", "archived_sessions/rollout-truncated-copy.jsonl"),
+        &child_rows[..4],
+    );
+    assert_eq!(
+        scan(&paths, |_| {}).unwrap().totals(Source::Codex).total(),
+        200
+    );
+}
+
+#[test]
 fn codex_cumulative_deltas_skip_rate_limits_and_copied_threads() {
     let (_dir, paths) = fixture();
     let file = rollout(&paths, "a", "sessions/rollout-one.jsonl");
