@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { elapsed, quiet, tone, timeLabel, viewModel, shiftTimes } from './model.js';
-import { inspectorHtml } from './render.js';
+import { boardHtml, inspectorHtml } from './render.js';
 
 const fixture = name => JSON.parse(fs.readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
 const at = iso => Date.parse(iso);
@@ -106,6 +106,14 @@ test('inspector lists the newest 8 runs and counts the rest', () => {
   assert.match(html, /Job 19/);
   assert.doesNotMatch(html, /Job 11</);
   assert.match(html, /12 more today/);
+});
+
+test('no outline gauge at 0 %', () => {
+  const s = fixture('busy');
+  const rims = snap => (boardHtml(viewModel(snap, NOW)).match(/class="rim"/g) ?? []).length;
+  const before = rims(s);
+  s.limits.codexA.fiveHour = 0;
+  assert.equal(rims(s), before - 1);
 });
 
 test('action error shown', () => {

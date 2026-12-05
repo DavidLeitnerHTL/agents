@@ -17,7 +17,7 @@ const timeSpan = (item, nowMs) => {
   return `<span class="time tone-${t.tone}" data-time data-state="${esc(item.state)}" data-start="${esc(item.startedAt)}" data-last="${esc(item.lastToolAt ?? '')}">${esc(t.text)}</span>`;
 };
 
-const rim = (limit, color) => limit
+const rim = (limit, color) => limit?.pct > 0
   ? `<svg class="rim" aria-hidden="true"><rect x="1" y="1" rx="14" pathLength="100" stroke="${limit.tone === 'alert' ? COLORS.alert : color}" stroke-dasharray="${limit.pct} 100"/></svg>` : '';
 
 const value = node => {
