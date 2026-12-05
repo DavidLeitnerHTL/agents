@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "The main window may listen to events and show itself.",
   "windows": ["main"],
-  "permissions": ["core:default", "core:window:allow-show", "core:window:allow-set-focus"]
+  "permissions": ["core:default", "core:window:allow-show", "core:window:allow-set-focus", "window-state:default"]
 }

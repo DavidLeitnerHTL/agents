@@ -7,19 +7,24 @@
 <link rel="stylesheet" href="app.css">
 </head>
 <body>
-<header class="bar">
-  <div class="states" id="header"></div>
-  <div class="seg" role="group" aria-label="Timeline range">
-    <button data-range="hour" aria-pressed="true">1 hour</button><button data-range="today" aria-pressed="false">Today</button>
+<div class="viewport" id="viewport">
+  <div class="stage" id="stage">
+    <header class="bar">
+      <div class="states" id="header"></div>
+      <div class="seg" role="group" aria-label="Timeline range">
+        <button data-range="hour" aria-pressed="true">1 hour</button><button data-range="today" aria-pressed="false">Today</button>
+      </div>
+    </header>
+    <main class="board" id="board">
+      <svg class="edges" id="edges" aria-hidden="true"></svg>
+      <div class="cols" id="cols"></div>
+      <div class="stale" id="stale" hidden><b>Waiting for V-Notch</b><span>The view updates as soon as V-Notch publishes again.</span></div>
+    </main>
+    <section class="timeline" id="timeline" aria-label="Who worked when"></section>
+    <aside class="inspector" id="inspector" aria-live="polite" inert></aside>
   </div>
-</header>
-<main class="board" id="board">
-  <svg class="edges" id="edges" aria-hidden="true"></svg>
-  <div class="cols" id="cols"></div>
-  <div class="stale" id="stale" hidden><b>Waiting for V-Notch</b><span>The view updates as soon as V-Notch publishes again.</span></div>
-</main>
-<section class="timeline" id="timeline" aria-label="Who worked when"></section>
-<aside class="inspector" id="inspector" aria-live="polite"></aside>
+  <button type="button" class="recenter" id="recenter" aria-keyshortcuts="Control+0" title="Re-centre (Ctrl+0)" hidden>Re-centre</button>
+</div>
 <script type="module" src="app.js"></script>
 </body>
 </html>

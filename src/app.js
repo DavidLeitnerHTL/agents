@@ -1,11 +1,14 @@
 import { viewModel, timeLabel, shiftTimes } from './model.js';
 import { boardHtml, headerHtml, timelineHtml, inspectorHtml, COLORS } from './render.js';
+import { enablePan } from './pan-view.js';
 
 const tauri = window.__TAURI__;
 const $ = id => document.getElementById(id);
-const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const motion = matchMedia('(prefers-reduced-motion: reduce)');
+const reduced = motion.matches;
 const preview = { static: new URLSearchParams(location.search).has('static') };
 document.body.classList.toggle('static', preview.static);
+enablePan($('viewport'), $('stage'), $('recenter'), () => motion.matches || preview.static);
 const state = { snapshot: null, range: 'hour', selected: null, error: null, first: true, wasStale: null };
 let edges = [];
 
@@ -33,17 +36,18 @@ function render() {
 
 function renderInspector(vm = vmNow()) {
   const panel = $('inspector');
-  panel.classList.toggle('open', Boolean(state.selected && vm.nodes));
-  if (!state.selected || !vm.nodes) return;
+  const open = Boolean(state.selected && vm.nodes);
+  panel.classList.toggle('open', open);
+  panel.inert = !open;
+  if (!open) return;
   panel.innerHTML = inspectorHtml(vm, state.selected, state.error);
   for (const b of panel.querySelectorAll('[data-action]')) b.disabled = vm.stale;
 }
 
 function port(key, side) {
   const node = document.querySelector(`.node[data-node="${key}"]`);
-  const board = $('board').getBoundingClientRect();
-  const r = node.getBoundingClientRect();
-  return [(side === 'r' ? r.right : r.left) - board.left, (r.top + r.bottom) / 2 - board.top];
+  // SVG coordinates stay in the board's layout space at every zoom.
+  return [node.offsetLeft + (side === 'r' ? node.offsetWidth : 0), node.offsetTop + node.offsetHeight / 2];
 }
 
 function drawEdges(vm) {

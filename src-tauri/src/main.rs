@@ -11,8 +11,11 @@ use std::time::Duration;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
+use tauri_plugin_window_state::{AppHandleExt, StateFlags};
 
 type SharedStore = Arc<watch::Store>;
+const WINDOW_STATE: StateFlags =
+    StateFlags::POSITION.union(StateFlags::SIZE).union(StateFlags::MAXIMIZED);
 
 #[tauri::command]
 fn get_snapshot(store: tauri::State<'_, SharedStore>) -> Option<Value> {
@@ -83,11 +86,17 @@ fn main() {
     let store: SharedStore = Arc::new(watch::Store::new(snapshot::default_path()));
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
+        .plugin(
+            tauri_plugin_window_state::Builder::default()
+                .with_state_flags(WINDOW_STATE)
+                .build(),
+        )
         .manage(store.clone())
         .invoke_handler(tauri::generate_handler![get_snapshot, action])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
+                let _ = window.app_handle().save_window_state(WINDOW_STATE);
                 let _ = window.hide();
             }
         })
