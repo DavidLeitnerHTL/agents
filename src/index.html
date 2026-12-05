@@ -10,9 +10,20 @@
 <div class="viewport" id="viewport">
   <div class="stage" id="stage">
     <header class="bar">
-      <div class="states" id="header"></div>
-      <div class="seg" role="group" aria-label="Timeline range">
+      <div class="bar-leading">
+        <nav class="seg view-switch" aria-label="Agents view">
+          <button type="button" data-view="live" aria-pressed="true" aria-controls="board timeline">Live</button>
+          <button type="button" data-view="tokens" aria-pressed="false" aria-controls="tokens">Tokens</button>
+        </nav>
+        <div class="states" id="header"></div>
+        <p class="usage-status" id="usage-status" role="status" hidden></p>
+      </div>
+      <div class="seg" id="live-range" role="group" aria-label="Timeline range">
         <button data-range="hour" aria-pressed="true">1 hour</button><button data-range="today" aria-pressed="false">Today</button>
+      </div>
+      <div class="seg" id="usage-range" role="group" aria-label="Token usage range" hidden>
+        <button data-range="today" aria-pressed="false">Today</button><button data-range="7d" aria-pressed="false">7 days</button>
+        <button data-range="30d" aria-pressed="true">30 days</button><button data-range="all" aria-pressed="false">All</button>
       </div>
     </header>
     <main class="board" id="board">
@@ -22,6 +33,7 @@
     </main>
     <section class="timeline" id="timeline" aria-label="Who worked when"></section>
     <aside class="inspector" id="inspector" aria-live="polite" inert></aside>
+    <main class="usage scroll" id="tokens" aria-label="Tokens" hidden></main>
   </div>
   <button type="button" class="recenter" id="recenter" aria-keyshortcuts="Control+0" title="Re-centre (Ctrl+0)" hidden>Re-centre</button>
 </div>

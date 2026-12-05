@@ -3,8 +3,14 @@
 A calm live view of the AI agents on this PC: Claude sessions, the Codex accounts, the ChatGPT stand-ins (CoS) and the
 reviewer, with the usage limit of every account.
 
-The app only shows what [V-Notch](https://github.com/DavidLeitnerHTL/V-Notch) publishes in `%LOCALAPPDATA%\V-Notch\agents.json` and sends actions (focus, open the
-transcript, stop) back to V-Notch's loopback server. Without V-Notch running it waits.
+The Live tab shows what [V-Notch](https://github.com/DavidLeitnerHTL/V-Notch) publishes in `%LOCALAPPDATA%\V-Notch\agents.json` and sends actions (focus, open the
+transcript, stop) back to V-Notch's loopback server. Without V-Notch running, Live waits.
+
+The Tokens tab reads local Claude and Codex transcripts in the background and stores their usage in
+`%LOCALAPPDATA%\Agents\usage` so imported history survives transcript cleanup. CoS tool-session and visible-text
+estimates appear separately from the recorded totals. Source coverage shows the dates available to the ledger.
+Run `agents.exe --scan-usage` for a one-time scan with no window. In PowerShell, use `Start-Process` with
+`-Wait` and `-RedirectStandardOutput` to capture its JSON report.
 
 ## Build
 

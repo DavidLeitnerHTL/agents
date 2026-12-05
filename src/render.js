@@ -3,7 +3,7 @@ import { clock, duration, timeLabel } from './model.js';
 
 export const COLORS = { claude: '#e6c88f', codex: '#8fa9c4', cos: '#a19bd2', supervisor: '#9dbdb1', wait: '#d6b07e', alert: '#d2857e', ok: '#9dbdb1' };
 
-const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+export const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 
 export const glyph = {
   claude: (c, s = 16) => `<svg class="glyph" viewBox="0 0 16 16" width="${s}" height="${s}" aria-hidden="true"><g stroke="${c}" stroke-width="1.6" stroke-linecap="round">${[0, 30, 60, 90, 120, 150].map(a => `<path d="M8 2.2v11.6" transform="rotate(${a} 8 8)"/>`).join('')}</g></svg>`,

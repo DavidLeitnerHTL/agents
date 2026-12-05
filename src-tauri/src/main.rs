@@ -2,6 +2,7 @@
 
 mod actions;
 mod snapshot;
+mod usage;
 mod watch;
 
 use serde_json::Value;
@@ -83,7 +84,15 @@ fn watch_snapshot(app: AppHandle, store: SharedStore) {
 }
 
 fn main() {
+    if std::env::args_os().nth(1).is_some_and(|arg| arg == "--scan-usage") {
+        if let Err(error) = usage::scan_once() {
+            eprintln!("Usage scan failed: {error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let store: SharedStore = Arc::new(watch::Store::new(snapshot::default_path()));
+    let usage_store = Arc::new(usage::Store::default());
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(
@@ -92,7 +101,8 @@ fn main() {
                 .build(),
         )
         .manage(store.clone())
-        .invoke_handler(tauri::generate_handler![get_snapshot, action])
+        .manage(usage_store.clone())
+        .invoke_handler(tauri::generate_handler![get_snapshot, action, usage::usage_summary])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 api.prevent_close();
@@ -121,6 +131,7 @@ fn main() {
                 })
                 .build(app)?;
             watch_snapshot(app.handle().clone(), store);
+            usage::start(app.handle().clone(), usage_store);
             Ok(())
         })
         .run(tauri::generate_context!())

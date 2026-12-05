@@ -1,6 +1,7 @@
 import { viewModel, timeLabel, shiftTimes } from './model.js';
 import { boardHtml, headerHtml, timelineHtml, inspectorHtml, COLORS } from './render.js';
 import { enablePan } from './pan-view.js';
+import { progressText, usageHtml } from './usage-view.js';
 
 const tauri = window.__TAURI__;
 const $ = id => document.getElementById(id);
@@ -9,12 +10,18 @@ const reduced = motion.matches;
 const preview = { static: new URLSearchParams(location.search).has('static') };
 document.body.classList.toggle('static', preview.static);
 enablePan($('viewport'), $('stage'), $('recenter'), () => motion.matches || preview.static);
-const state = { snapshot: null, range: 'hour', selected: null, error: null, first: true, wasStale: null };
+const state = {
+  snapshot: null, range: 'hour', selected: null, error: null, first: true, wasStale: null,
+  view: 'live', usageRange: '30d', usage: null,
+};
 let edges = [];
+let liveFrame;
+let usageRequest = 0;
 
 const vmNow = () => viewModel(state.snapshot, Date.now(), state.range);
 
 function render() {
+  if (state.view !== 'live') return;
   const vm = vmNow();
   document.body.classList.toggle('is-stale', vm.stale);
   $('stale').hidden = !vm.stale;
@@ -30,7 +37,6 @@ function render() {
   requestAnimationFrame(() => drawEdges(vm));
   if (state.first) {
     state.first = false;
-    tauri?.window.getCurrentWindow().show();
   }
 }
 
@@ -51,7 +57,7 @@ function port(key, side) {
 }
 
 function drawEdges(vm) {
-  if (!vm.nodes) return;
+  if (state.view !== 'live' || !vm.nodes) return;
   const svg = $('edges');
   const paths = vm.edges.map((e, i) => {
     const [x1, y1] = port(e.from, 'r'), [x2, y2] = port(e.to, 'l');
@@ -81,10 +87,11 @@ function moveDots(now) {
 
 function loop(now) {
   moveDots(now);
-  requestAnimationFrame(loop);
+  liveFrame = requestAnimationFrame(loop);
 }
 
 function tick() {
+  if (state.view !== 'live') return;
   const now = Date.now();
   if (state.snapshot && (now - Date.parse(state.snapshot.updatedAt) > 45_000) !== state.wasStale) return render();
   for (const el of document.querySelectorAll('[data-time]')) {
@@ -125,18 +132,79 @@ $('inspector').addEventListener('click', e => {
   const b = e.target.closest('[data-action]');
   if (b) runAction(b);
 });
-addEventListener('keydown', e => { if (e.key === 'Escape' && state.selected) select(state.selected); });
-for (const b of document.querySelectorAll('.seg button')) b.addEventListener('click', () => {
+addEventListener('keydown', e => { if (e.key === 'Escape' && state.view === 'live' && state.selected) select(state.selected); });
+for (const b of $('live-range').querySelectorAll('button')) b.addEventListener('click', () => {
   state.range = b.dataset.range;
-  for (const x of document.querySelectorAll('.seg button')) x.setAttribute('aria-pressed', String(x === b));
+  for (const x of $('live-range').querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
   render();
 });
 addEventListener('resize', () => drawEdges(vmNow()));
+
+function showUsageStatus(text, error = '') {
+  const status = $('usage-status');
+  if (status.textContent !== text) status.textContent = text;
+  status.title = error;
+}
+
+async function loadUsage() {
+  if (state.view !== 'tokens') return;
+  if (!tauri) {
+    showUsageStatus('Open Agents to read local usage.');
+    return;
+  }
+  const request = ++usageRequest;
+  try {
+    const data = await tauri.core.invoke('usage_summary', { range: state.usageRange });
+    if (request !== usageRequest || state.view !== 'tokens') return;
+    state.usage = data;
+    showUsageStatus(data.error ? 'Usage scan failed' : progressText(data.progress, !data.lastScan), data.error ?? '');
+    const panel = $('tokens');
+    const expanded = new Set([...panel.querySelectorAll('details[open]')].map(el => el.dataset.usageDetail));
+    const scrollTop = panel.scrollTop;
+    const chartScroll = panel.querySelector('.usage-chart-scroll')?.scrollLeft ?? 0;
+    panel.innerHTML = usageHtml(data);
+    for (const el of panel.querySelectorAll('details')) el.open = expanded.has(el.dataset.usageDetail);
+    panel.scrollTop = scrollTop;
+    const chart = panel.querySelector('.usage-chart-scroll');
+    if (chart) chart.scrollLeft = chartScroll;
+  } catch (error) {
+    if (request === usageRequest && state.view === 'tokens') showUsageStatus('Usage is unavailable', String(error));
+  }
+}
+
+function setView(view) {
+  state.view = view === 'tokens' ? 'tokens' : 'live';
+  const tokens = state.view === 'tokens';
+  try { localStorage.setItem('agents.view', state.view); } catch {}
+  document.body.classList.toggle('view-tokens', tokens);
+  for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === state.view));
+  for (const id of ['header', 'live-range', 'board', 'timeline', 'inspector']) $(id).hidden = tokens;
+  for (const id of ['usage-status', 'usage-range', 'tokens']) $(id).hidden = !tokens;
+  cancelAnimationFrame(liveFrame);
+  if (tokens) {
+    if (!state.usage) showUsageStatus(progressText(null, true));
+    loadUsage();
+  } else {
+    render();
+    if (!reduced && !preview.static) liveFrame = requestAnimationFrame(loop);
+  }
+}
+
+for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
+for (const b of $('usage-range').querySelectorAll('button')) b.addEventListener('click', () => {
+  state.usageRange = b.dataset.range;
+  for (const x of $('usage-range').querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+  loadUsage();
+});
 
 async function start() {
   if (tauri) {
     state.snapshot = await tauri.core.invoke('get_snapshot');
     await tauri.event.listen('snapshot', event => { state.snapshot = event.payload; render(); });
+    await tauri.event.listen('usage-scan-progress', event => {
+      if (state.view === 'tokens') showUsageStatus(progressText(event.payload, !state.usage?.lastScan));
+    });
+    await tauri.event.listen('usage-scan-finished', () => loadUsage());
   } else {
     // Browser preview: index.html?fixture=busy, times moved to now.
     const name = new URLSearchParams(location.search).get('fixture') ?? 'busy';
@@ -145,9 +213,11 @@ async function start() {
     const sel = new URLSearchParams(location.search).get('sel');
     if (sel) state.selected = sel;
   }
-  render();
+  let savedView;
+  try { savedView = localStorage.getItem('agents.view'); } catch {}
+  setView(savedView);
+  tauri?.window.getCurrentWindow().show();
   setInterval(tick, 1000);
   setInterval(render, 30_000);
-  requestAnimationFrame(loop);
 }
 start();
