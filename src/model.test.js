@@ -69,6 +69,12 @@ test('worker node carries job, model and effort', () => {
   assert.equal(cosA.value, 'round 3/8');
 });
 
+test('cos round without a known total', () => {
+  const s = fixture('busy');
+  s.agents.cosA.job.of = null;
+  assert.equal(viewModel(s, NOW).nodes.cosA.value, 'round 3');
+});
+
 test('timeline spans for the last hour', () => {
   const rows = viewModel(fixture('busy'), NOW, 'hour').timeline.rows;
   assert.deepEqual(rows.map(r => r.label), ['Claude', 'Codex A', 'Codex B', 'CoS A', 'CoS B']);

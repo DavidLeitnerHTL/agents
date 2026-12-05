@@ -56,7 +56,7 @@ function workerNode(key, name, kind, agent = { state: 'off' }, limit, runs = [])
   const job = agent.state === 'run' && agent.job ? { ...agent.job, state: 'run' } : null;
   const [status, statusTone] = job ? [null, null] : statusOf(agent, kind === 'cos' ? name.replace('CoS', 'Codex') : null);
   let value = limit ? `${limit.pct} %` : '';
-  if (kind === 'cos') value = job?.round ? `round ${job.round}/${job.of}` : agent.state === 'ready' ? 'ready' : agent.state;
+  if (kind === 'cos') value = job?.round ? `round ${job.round}${job.of ? `/${job.of}` : ''}` : agent.state === 'ready' ? 'ready' : agent.state;
   return { key, name, kind, state: agent.state, limit, job, value, status, statusTone, runs,
     chips: job ? [job.model, job.effort].filter(Boolean) : [] };
 }
