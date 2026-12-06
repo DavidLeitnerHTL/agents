@@ -1,7 +1,7 @@
 use crate::tasks::orchestra::node;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 #[derive(Deserialize, Serialize)]
@@ -45,7 +45,36 @@ fn executable(name: &str) -> Option<PathBuf> {
 }
 
 const PATH_SETUP: &str = r#"export PATH="$HOME/.npm-global/bin:$HOME/.local/bin:$PATH"; "#;
-const STATUS: &str = "if command -v codex >/dev/null 2>&1; then if codex login status >/dev/null 2>&1; then echo codex=ready; else echo codex=signin; fi; else echo codex=missing; fi; if command -v claude >/dev/null 2>&1; then if claude auth status --json >/dev/null 2>&1; then echo claude=ready; else echo claude=signin; fi; else echo claude=missing; fi";
+const STATUS: &str = r#"
+if command -v codex >/dev/null 2>&1; then
+    if output=$(codex login status 2>&1); then echo codex=ready
+    else case "$output" in
+        *"Not logged in"*) echo codex=signin ;;
+        *) echo codex=unknown ;;
+    esac; fi
+else echo codex=missing; fi
+if command -v claude >/dev/null 2>&1; then
+    output=$(claude auth status --json 2>/dev/null)
+    if command -v node >/dev/null 2>&1; then
+        printf '%s' "$output" | node -e 'let s="";process.stdin.on("data",c=>s+=c);process.stdin.on("end",()=>{let status="unknown";try{const x=JSON.parse(s);if(x.loggedIn===true)status="ready";else if(x.loggedIn===false)status="signin";}catch{}console.log("claude="+status);})'
+    else echo claude=unknown; fi
+else echo claude=missing; fi
+"#;
+
+fn login_command(provider: &str) -> Result<String, String> {
+    let command = match provider {
+        "codex" => "codex login --device-auth",
+        "claude" => "claude auth login",
+        _ => return Err("Unknown provider.".into()),
+    };
+    // Windows Terminal parses semicolons as tab/command separators.
+    // A shell assignment prefix needs neither a separator nor nested quotes.
+    Ok(format!("PATH=$HOME/.npm-global/bin:$HOME/.local/bin:$PATH {command}"))
+}
+
+fn terminal_path(path: &Path) -> Result<String, String> {
+    path.to_str().map(|value| value.replace(';', "\\;")).ok_or("Invalid terminal path.".into())
+}
 
 fn status(host: &str, key: &std::path::Path) -> Value {
     let offline = || json!({"host":host,"reachable":false,"codex":"unknown","claude":"unknown"});
@@ -99,16 +128,12 @@ pub(crate) fn accounts_pi_login(provider: String, host: String) -> Result<(), St
     let key = key().ok_or("The Pi SSH key is unavailable. Configure PI_KEY or ~/.ssh/id_pi.")?;
     let ssh = executable("ssh.exe").ok_or("OpenSSH is unavailable.")?;
     let terminal = executable("wt.exe").ok_or("Windows Terminal is unavailable.")?;
-    let command = match provider.as_str() {
-        "codex" => "codex login --device-auth",
-        "claude" => "claude auth login",
-        _ => return Err("Unknown provider.".into()),
-    };
+    let command = login_command(&provider)?;
     // Fixed provider commands, no shell interpolation of the destination or key.
-    Command::new(terminal).args(["-w","new","new-tab"]).arg(ssh)
-        .args(["-t","-i"]).arg(key)
+    Command::new(terminal).args(["-w","new","new-tab"]).arg(terminal_path(&ssh)?)
+        .args(["-t","-i"]).arg(terminal_path(&key)?)
         .args(["-o","IdentitiesOnly=yes","-o","BatchMode=yes","-o","StrictHostKeyChecking=yes","-o","ConnectTimeout=5"])
-        .arg(config.host).arg(format!("{PATH_SETUP}{command}"))
+        .arg(config.host).arg(command)
         .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
         .map_err(|_| "Could not open the Pi login terminal.".to_string())?;
     Ok(())
@@ -128,6 +153,17 @@ mod tests {
     fn unknown_output_is_never_treated_as_an_authentication_success() {
         assert_eq!(parse_status("codex=ready\nclaude=signin\n", "claude"), "signin");
         assert_eq!(parse_status("some secret or unrelated output", "codex"), "unknown");
+    }
+
+    #[test]
+    fn terminal_login_has_no_unescaped_command_separator() {
+        for provider in ["codex", "claude"] {
+            let command = login_command(provider).unwrap();
+            assert!(!command.contains(';'));
+            assert!(command.starts_with("PATH=$HOME/"));
+        }
+        assert!(login_command("codex; cmd").is_err());
+        assert_eq!(terminal_path(Path::new("C:/some;folder/key")).unwrap(), "C:/some\\;folder/key");
     }
 
     #[test]

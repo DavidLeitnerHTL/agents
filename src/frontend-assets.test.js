@@ -20,4 +20,5 @@ test('every transitive frontend import is included in the Tauri release assets',
     for (const [, target] of imports) visit(path.resolve(path.dirname(file), target));
   }
   visit(path.join(root, 'src/index.html'));
+  assert.deepEqual([...bundled].sort(), [...visited].sort(), 'Release bundles unused frontend assets');
 });

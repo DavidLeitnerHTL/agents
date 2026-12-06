@@ -38,10 +38,11 @@ function accountTitle(row) {
   return row.kind === 'codex' ? `Codex ${row.name}` : row.kind === 'cos' ? `CoS ${row.name}` : 'Claude';
 }
 
-function card(row, preferred, now) {
+function card(row, preferred, now, staleDashboard) {
   const isCodex = row.kind === 'codex';
   const isCos = row.kind === 'cos';
-  const selected = isCodex && row.registered && row.name === preferred;
+  const selected = isCodex && row.registered && row.name.toUpperCase() === preferred?.toUpperCase();
+  const managementLocked = staleDashboard || row.active || row.changing;
   const notes = [
     row.shared && 'Default home',
     row.active && 'Worker running',
@@ -50,11 +51,12 @@ function card(row, preferred, now) {
     row.connection && row.connection !== row.status && row.connection,
     Number.isFinite(row.workers) && Number.isFinite(row.cap) && `${row.workers}/${row.cap} workers`,
   ].filter(Boolean);
-  const until = [row.blockedUntil, row.cooldownUntil].filter(value => Date.parse(value) > now).sort().at(-1);
+  const until = [row.blockedUntil, row.cooldownUntil].filter(value => Date.parse(value) > now)
+    .sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1);
   const actions = isCodex && row.registered ? `
-    <button type="button" class="btn" data-slot="${esc(row.name)}" data-account-action="prefer"${selected || row.changing || row.loggedIn === false ? ' disabled' : ''}>${selected ? 'Preferred' : 'Prefer'}</button>
-    <button type="button" class="btn" data-slot="${esc(row.name)}" data-account-action="replace"${row.active || row.changing ? ' disabled' : ''}>${row.loggedIn ? 'Replace' : 'Sign in'}</button>
-    <button type="button" class="btn" data-slot="${esc(row.name)}" data-account-action="remove"${row.active || row.changing ? ' disabled' : ''}>Remove</button>`
+    <button type="button" class="btn" data-slot="${esc(row.name)}" data-account-action="prefer"${staleDashboard || selected || row.changing || row.loggedIn === false ? ' disabled' : ''}>${selected ? 'Preferred' : 'Prefer'}</button>
+    <button type="button" class="btn" data-slot="${esc(row.name)}" data-account-action="replace"${managementLocked ? ' disabled' : ''}>${row.loggedIn ? 'Replace' : 'Sign in'}</button>
+    <button type="button" class="btn" data-slot="${esc(row.name)}" data-account-action="remove"${managementLocked ? ' disabled' : ''}>Remove</button>`
     : isCos ? `<button type="button" class="btn" data-profile="${esc(row.name)}" data-account-action="cos">Open profile</button>` : '';
   return `<article class="account-card">
     <div class="account-card-head">
@@ -72,13 +74,33 @@ function card(row, preferred, now) {
   </article>`;
 }
 
-export function accountHtml(data, now = Date.now()) {
-  if (!data) return '<p class="activity-empty">Checking local accounts…</p>';
-  const accounts = ['claude', 'codex', 'cos'].flatMap(kind => (data.accounts ?? []).filter(row => row.kind === kind));
-  return `<div class="account-grid" aria-label="Local accounts">${accounts.map(row => card(row, data.preferred, now)).join('')}</div>`;
+function dashboardStale(data, now, error) {
+  const checked = Date.parse(data?.checkedAt);
+  return Boolean(error) || !Number.isFinite(checked) || checked > now || now - checked > 120000;
 }
 
-export function piHtml(pi) {
+function statusAt(row, now) {
+  const windows = [row.fiveHour, row.week].filter(Boolean);
+  const expired = windows.some(win => Date.parse(win.resetsAt) <= now);
+  const blocked = Date.parse(row.blockedUntil) > now || windows.some(win => win.used >= 100 && Date.parse(win.resetsAt) > now);
+  if ((row.status === 'Ready' && expired) ||
+      (row.status === 'At limit' && !blocked && (expired || Date.parse(row.blockedUntil) <= now)) ||
+      (row.status === 'Cooling down' && Date.parse(row.cooldownUntil) <= now)) return 'Unknown';
+  return row.status;
+}
+
+export function accountHtml(data, now = Date.now(), error = '') {
+  const message = error ? `<p class="account-status tone-alert" role="status">${esc(error)}</p>` : '';
+  if (!data) return message || '<p class="activity-empty">Checking local accounts…</p>';
+  const stale = dashboardStale(data, now, error);
+  const accounts = ['claude', 'codex', 'cos'].flatMap(kind => (data.accounts ?? []).filter(row => row.kind === kind));
+  return message + `<div class="account-grid" aria-label="Local accounts">${accounts.map(row =>
+    card(stale ? { ...row, live: false, stale: true, status: 'Unknown', connection: null } :
+      { ...row, status: statusAt(row, now) }, data.preferred, now, stale)).join('')}</div>`;
+}
+
+export function piHtml(pi, error = '') {
+  if (error) return `<p class="account-meta tone-alert">${esc(error)}</p>`;
   if (!pi?.host) return '<p class="account-meta">Configure the existing SSH destination to check the Pi.</p>';
   if (!pi.reachable) return '<p class="account-meta">SSH unavailable. Check the trusted host and the configured key.</p>';
   const labels = { ready: 'Signed in', signin: 'Sign in required', missing: 'CLI unavailable', unknown: 'Unknown' };
@@ -96,11 +118,13 @@ export function connectAccounts(invoke) {
   const piDetails = $('pi-details'), piForm = $('pi-config');
   let visible = false, data = null, loading = false, busy = false, pending = null, timer;
   let pi = null, piLoading = false, piBusy = false, renderedAccounts, renderedPi;
+  let loadError = '', piError = '';
+  const loginDone = 'Login completed. Open the matching CoS profile to sign in there if needed.';
 
-  function notice(message = '', error = false) {
-    status.textContent = message;
-    status.classList.toggle('tone-alert', error);
-    status.hidden = !message;
+  function notice(message = '', error = false, target = status) {
+    target.textContent = message;
+    target.classList.toggle('tone-alert', error);
+    target.hidden = !message;
   }
   function controls() {
     refresh.disabled = !invoke || loading || busy;
@@ -110,52 +134,61 @@ export function connectAccounts(invoke) {
     for (const button of list.querySelectorAll('button')) {
       button.disabled = !invoke || busy || loading || button.dataset.locked === 'true';
     }
-    $('confirm-yes').disabled = busy || loading;
+    $('confirm-yes').disabled = busy || loading || dashboardStale(data, Date.now(), loadError);
     $('confirm-no').disabled = busy;
     $('pi-edit').disabled = !invoke || piLoading || piBusy;
     for (const button of piForm.querySelectorAll('button')) button.disabled = !invoke || piLoading || piBusy;
     for (const button of piDetails.querySelectorAll('button')) button.disabled = !invoke || piLoading || piBusy;
   }
   function paint() {
-    const html = accountHtml(data);
+    const now = Date.now();
+    const html = accountHtml(data, now, loadError);
     if (renderedAccounts !== html) {
       list.innerHTML = renderedAccounts = html;
       for (const button of list.querySelectorAll('button')) button.dataset.locked = String(button.disabled);
     }
-    $('preference').textContent = data?.preferred ? `Preferred for new tasks: Codex ${data.preferred}` : 'New tasks use automatic routing';
+    const preferredRow = data?.accounts?.find(row => row.kind === 'codex' && row.registered &&
+      row.name.toUpperCase() === data.preferred?.toUpperCase());
+    $('preference').textContent = data?.preferred
+      ? preferredRow ? `Preferred when available: Codex ${preferredRow.name}` : 'Saved preference unavailable · automatic routing'
+      : 'New tasks use automatic routing';
     $('checked').textContent = data?.checkedAt ? `Checked ${dateText(data.checkedAt)}` : '';
+    if (pending && !busy) {
+      const row = data?.accounts?.find(row => row.kind === 'codex' && row.registered && row.name === pending.name);
+      if (!row || row.active || row.changing || dashboardStale(data, now, loadError)) cancel();
+    }
     controls();
   }
   async function load() {
     if (!visible || !invoke || loading || busy) return;
     loading = true;
-    controls();
+    paint();
     try {
       data = await invoke('accounts_dashboard');
-      if (visible) paint();
+      loadError = '';
     } catch (error) {
-      if (data) data = { ...data, accounts: data.accounts.map(row => ({ ...row, live: false, stale: true, status: 'Unknown' })) };
-      if (visible) {
-        notice(String(error), true);
-        paint();
-      }
+      loadError = String(error);
     } finally {
       loading = false;
-      controls();
+      if (visible) paint();
+      else controls();
     }
   }
   async function loadPi() {
     if (!invoke || !visible || piLoading || piBusy) return;
     piLoading = true;
     controls();
-    try { pi = await invoke('accounts_pi_status'); }
-    catch { pi = { ...pi, reachable: false }; }
-    finally { piLoading = false; controls(); }
-    if (visible) paintPi();
+    try { pi = await invoke('accounts_pi_status'); piError = ''; }
+    catch { piError = 'Pi status could not be checked. Refresh to try again.'; }
+    finally {
+      piLoading = false;
+      if (visible) paintPi();
+      else controls();
+    }
   }
   function paintPi() {
-    $('pi-state').textContent = pi?.host ? (pi.reachable ? 'Connected · ' : 'Offline · ') + pi.host : pi ? 'Not configured' : 'Checking…';
-    const html = piHtml(pi);
+    $('pi-state').textContent = piError ? 'Unavailable' : pi?.host ? (pi.reachable ? 'Connected · ' : 'Offline · ') + pi.host : pi ? 'Not configured' : 'Checking…';
+    const html = piHtml(pi, piError);
     if (renderedPi !== html) piDetails.innerHTML = renderedPi = html;
     controls();
   }
@@ -198,11 +231,11 @@ export function connectAccounts(invoke) {
       return notice('That slot already exists. Use Replace or Sign in on its card.', true);
     }
     cancel();
-    perform('accounts_manage', { operation: 'add', name }, 'Finish signing in in the Chrome window. Agents will refresh when it closes.', 'Login completed. Open the matching CoS profile to sign in there if needed.');
+    perform('accounts_manage', { operation: 'add', name }, 'Finish signing in in the Chrome window. Agents will refresh when it closes.', loginDone);
   });
   list.addEventListener('click', event => {
     const button = event.target.closest('[data-account-action]');
-    if (!button || busy || !invoke) return;
+    if (!button || button.disabled || busy || !invoke) return;
     const { accountAction: operation, slot: name, profile } = button.dataset;
     if (operation === 'prefer') {
       cancel();
@@ -213,11 +246,11 @@ export function connectAccounts(invoke) {
     } else ask(operation, name);
   });
   $('confirm-yes').addEventListener('click', () => {
-    if (!pending) return;
+    if (!pending || $('confirm-yes').disabled) return;
     const { operation, name } = pending;
     perform('accounts_manage', { operation, name },
       operation === 'remove' ? 'Removing slot…' : 'Finish signing in in the Chrome window.',
-      operation === 'remove' ? 'Slot removed from routing.' : 'Login completed. Open the matching CoS profile to sign in there if needed.');
+      operation === 'remove' ? 'Slot removed from routing.' : loginDone);
   });
   $('confirm-no').addEventListener('click', cancel);
   automatic.addEventListener('click', () => {
@@ -225,6 +258,7 @@ export function connectAccounts(invoke) {
     perform('accounts_prefer', { name: null }, 'Saving preference…', 'Automatic routing restored.');
   });
   $('pi-edit').addEventListener('click', () => {
+    notice('', false, $('pi-notice'));
     $('pi-host').value = pi?.host ?? '';
     $('pi-config').hidden = false;
     $('pi-host').focus();
@@ -238,7 +272,8 @@ export function connectAccounts(invoke) {
     try {
       await invoke('accounts_pi_configure', { host: $('pi-host').value });
       piForm.hidden = true;
-    } catch (error) { notice(String(error), true); }
+      notice('SSH destination saved.', false, $('pi-notice'));
+    } catch (error) { notice(String(error), true, $('pi-notice')); }
     finally { piBusy = false; controls(); loadPi(); }
   });
   piDetails.addEventListener('click', async event => {
@@ -248,8 +283,8 @@ export function connectAccounts(invoke) {
     controls();
     try {
       await invoke('accounts_pi_login', { provider, host: pi.host });
-      notice('Finish the provider login in the Pi terminal, then refresh.');
-    } catch (error) { notice(String(error), true); }
+      notice('Finish the provider login in the Pi terminal, then refresh.', false, $('pi-notice'));
+    } catch (error) { notice(String(error), true, $('pi-notice')); }
     finally { piBusy = false; controls(); }
   });
   const refreshAll = () => { load(); loadPi(); };

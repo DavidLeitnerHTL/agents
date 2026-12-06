@@ -93,8 +93,7 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Sen
 
 #[tauri::command]
 pub(crate) async fn accounts_dashboard(activity_store: tauri::State<'_, Arc<activity::Store>>) -> Result<Value, String> {
-    let checks = activity::connection_checks(&activity_store);
-    blocking(move || {
+    let mut data = blocking(move || {
         let output = node()?
             .args(["--input-type=module", "--eval", concat!(include_str!("accounts.mjs"), "\nawait main(...process.argv.slice(1));"), "--"])
             .arg(scripts()?)
@@ -108,10 +107,12 @@ pub(crate) async fn accounts_dashboard(activity_store: tauri::State<'_, Arc<acti
         if !data["accounts"].is_array() {
             return Err("Orchestra returned invalid account status.".into());
         }
-        combine_cos(&mut data, &checks);
         data["preferred"] = preferred().ok().flatten().map(Value::String).unwrap_or(Value::Null);
         Ok(data)
-    }).await
+    }).await?;
+    // The local probes may take several seconds. Use the newest connection checks.
+    combine_cos(&mut data, &activity::connection_checks(&activity_store));
+    Ok(data)
 }
 
 #[tauri::command]

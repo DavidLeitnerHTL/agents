@@ -19,9 +19,12 @@ Open **Connections** in the header to check V-Notch, both CoS profiles and Codex
 
 Open **Accounts** for Claude, every configured Codex slot, the default Codex home when separate,
 and CoS profiles. It shows reported limits, reset times, connection state and unknown/stale data
-separately. CoS does not expose usage percentages. Refresh uses Orchestra's own Claude budget cache
-and the Codex app-server's account and rate-limit reads. If live reads fail, historical session
-reports are labeled as such; they do not prove current readiness.
+separately. CoS does not expose usage percentages. Refresh reuses Orchestra's Claude budget when
+current and otherwise uses its read-only usage client with a rate-limited cache under
+`%LOCALAPPDATA%\Agents\accounts`. Codex uses the app-server's account and rate-limit reads. If live
+reads fail, recent transcript tails can supply historical reports; they do not prove current readiness.
+Claude's quota reports are used only for the matching default OAuth login; a report older than a
+change to its credential file is discarded. Other sign-in methods may not have reported limits.
 **Add account** and **Replace** open Orchestra's guided Chrome login; **Remove** unregisters a slot
 without deleting its credentials or transcripts. **Prefer** selects a first choice for new Tasks
 without preventing automatic fallback. These actions need the updated Orchestra scripts.
