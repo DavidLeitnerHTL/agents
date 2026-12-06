@@ -87,6 +87,8 @@ struct Cursor {
 pub(crate) struct Hit {
     pub(super) session: Session,
     pub(super) id: i64,
+    #[serde(rename = "messageKey")]
+    pub(super) message_key: String,
     pub(super) role: String,
     pub(super) snippet: String,
     at: i64,
@@ -97,6 +99,7 @@ pub(crate) struct Passage {
     id: i64,
     role: String,
     text: String,
+    preview: Option<&'static str>,
 }
 
 impl Index {
@@ -141,7 +144,7 @@ impl Index {
         let path = job.path.to_str().ok_or("Invalid source path")?;
         let meta = fs::symlink_metadata(&job.path)?;
         if !meta.is_file() {
-            return Ok(false);
+            return Ok(self.0.execute("DELETE FROM files WHERE path=?1", [path])? != 0);
         }
         let (size, modified, created) = stamp(&meta);
         let version = if matches!(job.kind, Kind::Cos { .. }) {
@@ -355,8 +358,10 @@ impl Index {
             .filter(|path| {
                 let path = Path::new(path);
                 !seen.contains(path)
-                    && fs::symlink_metadata(path)
-                        .is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+                    && match fs::symlink_metadata(path) {
+                        Ok(meta) => !meta.is_file(),
+                        Err(error) => error.kind() == io::ErrorKind::NotFound,
+                    }
             })
             .collect();
         if missing.is_empty() {
@@ -400,19 +405,24 @@ impl Index {
         };
         let mut stmt = self.0.prepare(
             "WITH matches AS MATERIALIZED (
-               SELECT m.id, m.session, m.message_key, m.role, m.at,
-                      substr(snippet(answers,0,'','',' … ',32),1,1000) AS excerpt,
-                      rank
+               SELECT m.id, m.session, m.message_key, m.role, m.at, rank
                FROM answers JOIN visible_messages m ON m.id=answers.rowid
-               WHERE answers MATCH ?1
+               WHERE answers MATCH ?1 AND EXISTS (
+                 SELECT 1 FROM files f WHERE f.session=m.session AND f.data IS NOT NULL
+               )
                ORDER BY rank LIMIT 240
              ), unique_matches AS (
                SELECT *, row_number() OVER (PARTITION BY session,message_key ORDER BY rank,at DESC) AS copy
                FROM matches
+             ), selected AS MATERIALIZED (
+               SELECT s.data, m.id, m.role, m.at, m.message_key, m.rank
+               FROM unique_matches m JOIN project_sessions s ON s.session=m.session
+               WHERE m.copy=1 ORDER BY m.rank,m.at DESC,m.id DESC LIMIT 40
              )
-             SELECT s.data, m.id, m.role, m.excerpt, m.at
-             FROM unique_matches m JOIN project_sessions s ON s.session=m.session
-             WHERE m.copy=1 ORDER BY m.rank,m.at DESC,m.id DESC LIMIT 40",
+             SELECT m.data,m.id,m.role,substr(snippet(answers,0,'','',' … ',32),1,1000),
+                    m.at,m.message_key
+             FROM selected m CROSS JOIN answers ON answers.rowid=m.id
+             WHERE answers MATCH ?1 ORDER BY m.rank,m.at DESC,m.id DESC",
         )?;
         let mut rows = stmt.query([query])?;
         let mut hits = Vec::new();
@@ -423,36 +433,76 @@ impl Index {
                 role: row.get(2)?,
                 snippet: row.get(3)?,
                 at: row.get(4)?,
+                message_key: row.get(5)?,
             });
         }
         Ok(hits)
     }
 
-    pub(super) fn passages(&self, key: &str, message: Option<i64>) -> Result<Vec<Passage>> {
-        let mut stmt = self.0.prepare(
+    pub(super) fn passages(
+        &self,
+        key: &str,
+        message: Option<i64>,
+        message_key: Option<&str>,
+        query: Option<&str>,
+    ) -> Result<Vec<Passage>> {
+        // The match and surrounding messages must come from the same read snapshot.
+        let tx = self.0.unchecked_transaction()?;
+        let excerpt = match (message, query.and_then(prefix_query)) {
+            (Some(id), Some(query)) => {
+                let hit = tx
+                    .query_row(
+                    "SELECT CASE WHEN length(m.body)>64000
+                        THEN substr(snippet(answers,0,'','',' … ',64),1,64000)
+                        ELSE NULL END
+                     FROM answers JOIN visible_messages m ON m.id=answers.rowid
+                     WHERE answers MATCH ?1 AND m.id=?2 AND m.session=?3
+                       AND (?4 IS NULL OR m.message_key=?4)",
+                        params![query, id, key, message_key],
+                        |row| row.get::<_, Option<String>>(0),
+                    )
+                    .optional()?;
+                let Some(hit) = hit else {
+                    return Ok(Vec::new());
+                };
+                hit
+            }
+            _ => None,
+        };
+        let mut stmt = tx.prepare(
             "WITH copies AS (
-               SELECT id,at,
+               SELECT id,at,message_key,
                  row_number() OVER (PARTITION BY message_key ORDER BY
                    CASE WHEN id=?2 THEN 0 ELSE 1 END, id DESC) AS copy
                FROM visible_messages WHERE session=?1
              ), ordered AS (
-               SELECT id,row_number() OVER (ORDER BY at,id) AS position
+               SELECT id,message_key,row_number() OVER (ORDER BY at,id) AS position
                FROM copies WHERE copy=1
              )
-             SELECT m.id,m.role,substr(m.body,1,64000) FROM (
+             SELECT m.id,m.role,substr(m.body,1,64000),length(m.body)>64000 FROM (
                SELECT * FROM ordered
+               WHERE ?2 IS NULL OR EXISTS (SELECT 1 FROM ordered WHERE id=?2
+                 AND (?3 IS NULL OR message_key=?3))
                ORDER BY abs(position-coalesce((SELECT position FROM ordered WHERE id=?2),
                  (SELECT max(position) FROM ordered))), position DESC LIMIT 24
              ) AS selected JOIN messages m ON m.id=selected.id ORDER BY selected.position",
         )?;
-        let rows = stmt.query_map(params![key, message], |row| {
+        let rows = stmt.query_map(params![key, message, message_key], |row| {
             Ok(Passage {
                 id: row.get(0)?,
                 role: row.get(1)?,
                 text: row.get(2)?,
+                preview: row.get::<_, bool>(3)?.then_some("truncated"),
             })
         })?;
-        Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+        let mut rows = rows.collect::<rusqlite::Result<Vec<_>>>()?;
+        if let (Some(id), Some(excerpt)) = (message, excerpt) {
+            if let Some(row) = rows.iter_mut().find(|row| row.id == id) {
+                row.text = excerpt;
+                row.preview = Some("excerpt");
+            }
+        }
+        Ok(rows)
     }
 
     pub(super) fn pins(&self) -> Result<Pins> {
@@ -501,6 +551,10 @@ fn anchor_at(file: &mut File, offset: u64) -> io::Result<i64> {
 }
 
 fn prefix_query(query: &str) -> Option<String> {
+    let query = query
+        .char_indices()
+        .nth(250)
+        .map_or(query, |(end, _)| &query[..end]);
     let words: Vec<_> = query
         .split(|c: char| !c.is_alphanumeric())
         .filter(|word| !word.is_empty())

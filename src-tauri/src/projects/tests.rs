@@ -129,6 +129,11 @@ fn cos_keeps_canonical_final_text_and_its_profile_and_updates_on_replace() {
     assert!(index.search("published").unwrap().is_empty());
     let revised = index.search("revis").unwrap().remove(0);
     assert_eq!(revised.id, hit.id);
+    assert!(revised.message_key.contains('\0'));
+    assert_eq!(
+        index.passages(&revised.session.key, Some(revised.id), Some(&revised.message_key), Some("revis")).unwrap().len(),
+        2
+    );
 }
 
 #[test]
@@ -146,7 +151,7 @@ fn reading_a_copied_codex_session_shows_each_message_once() {
     index.import(&sources::Job::codex(copy, "A", temp.path().into(), true)).unwrap();
     let hits = index.search("unique").unwrap();
     assert_eq!(hits.len(), 1);
-    assert_eq!(index.passages(&hits[0].session.key, Some(hits[0].id)).unwrap().len(), 1);
+    assert_eq!(index.passages(&hits[0].session.key, Some(hits[0].id), Some(&hits[0].message_key), Some("unique")).unwrap().len(), 1);
 }
 
 #[test]
@@ -184,10 +189,10 @@ fn cos_shards_override_legacy_messages_even_when_the_match_is_only_in_the_old_te
     index.import(&job).unwrap();
     assert!(index.search("obsolete").unwrap().is_empty());
     assert_eq!(index.search("corrected").unwrap().len(), 1);
-    assert_eq!(index.passages(&session.key, None).unwrap().len(), 1);
+    assert_eq!(index.passages(&session.key, None, None, None).unwrap().len(), 1);
     fs::write(&shard, answer("streaming", "Temporary draft").to_string()).unwrap();
     index.import(&job).unwrap();
-    assert!(index.passages(&session.key, None).unwrap().is_empty());
+    assert!(index.passages(&session.key, None, None, None).unwrap().is_empty());
 }
 
 #[test]
@@ -348,4 +353,184 @@ fn an_active_run_keeps_its_pin_and_links_to_its_saved_review_after_finishing() {
     .unwrap();
     assert_eq!(desk["pinned"][0]["id"], id);
     assert_eq!(desk["pinned"][0]["review"], receipt_id);
+}
+
+#[test]
+fn primary_codex_worker_without_an_account_field_matches_its_session() {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().to_str().unwrap();
+    let mut session = super::Session::new(
+        Provider::Codex, "", "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa", temp.path(),
+    );
+    session.folder = folder.into();
+    session.at = 200;
+    let worker = json!({"provider":"codex","dir":folder,"startedAt":100});
+    assert!(super::open::uses_codex_session(&worker, &session));
+    session.account = "B".into();
+    assert!(!super::open::uses_codex_session(&worker, &session));
+    assert!(super::open::uses_codex_session(
+        &json!({"provider":"codex","account":"B","dir":folder,"startedAt":100}),
+        &session,
+    ));
+}
+
+#[test]
+fn orphaned_cos_messages_do_not_fill_the_search_result_limit() {
+    let temp = tempfile::tempdir().unwrap();
+    let meta = temp.path().join("meta.json");
+    let legacy = temp.path().join("messages.json");
+    let mut index = Index::writer(&temp.path().join("index.sqlite")).unwrap();
+    let raw = json!({"id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa"});
+    let session = sources::cos_session(&raw, &meta, "A", "", "");
+    let mut messages = serde_json::Map::new();
+    for i in 0..250 {
+        messages.insert(i.to_string(), json!({
+            "kind":"assistant_message","state":"final","messageId":i.to_string(),
+            "message":{"text":"checkpoint checkpoint checkpoint"}
+        }));
+    }
+    fs::write(&legacy, serde_json::Value::Object(messages).to_string()).unwrap();
+    index.import(&sources::Job::cos(legacy, &session, true)).unwrap();
+    let transcript = temp.path().join("session.jsonl");
+    lines(&transcript, &[json!({
+        "type":"user","uuid":"prompt","sessionId":"bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb",
+        "message":{"content":"A useful checkpoint in a complete indexed session"}
+    })]);
+    index.import(&sources::Job::claude(transcript, None)).unwrap();
+    let hits = index.search("checkpoint").unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].session.provider, Provider::Claude);
+}
+
+#[test]
+fn reading_a_long_search_hit_preserves_the_matching_passage() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("session.jsonl");
+    let body = format!("{} late checkpoint marker", "unrelated text ".repeat(6000));
+    lines(&file, &[json!({
+        "type":"user","uuid":"prompt","sessionId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        "message":{"content":body}
+    })]);
+    let db = temp.path().join("index.sqlite");
+    let mut index = Index::writer(&db).unwrap();
+    index.import(&sources::Job::claude(file, None)).unwrap();
+    drop(index);
+    let index = Index::reader(&db).unwrap();
+    let hit = index.search("checkpoint marker").unwrap().remove(0);
+    let rows = serde_json::to_value(index.passages(&hit.session.key, Some(hit.id), Some(&hit.message_key), Some("checkpoint marker")).unwrap()).unwrap();
+    assert!(rows[0]["text"].as_str().unwrap().contains("late checkpoint marker"));
+    assert_eq!(rows[0]["preview"], "excerpt");
+    let recent = serde_json::to_value(index.passages(&hit.session.key, None, None, None).unwrap()).unwrap();
+    assert_eq!(recent[0]["preview"], "truncated");
+}
+
+#[test]
+fn reading_a_removed_search_hit_does_not_open_an_unrelated_message() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("session.jsonl");
+    let prompt = |id, body| json!({
+        "type":"user","uuid":id,"sessionId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        "message":{"content":body}
+    });
+    lines(&file, &[prompt("first", "Removed checkpoint"), prompt("second", "Different task")]);
+    let job = sources::Job::claude(file.clone(), None);
+    let mut index = Index::writer(&temp.path().join("index.sqlite")).unwrap();
+    index.import(&job).unwrap();
+    let hit = index.search("checkpoint").unwrap().remove(0);
+    fs::write(&file, "").unwrap();
+    lines(&file, &[prompt("second", "Different task")]);
+    index.import(&job).unwrap();
+    assert!(index.passages(&hit.session.key, Some(hit.id), None, None).unwrap().is_empty());
+    assert!(index.passages(&hit.session.key, Some(hit.id), Some(&hit.message_key), Some("checkpoint")).unwrap().is_empty());
+}
+
+#[test]
+fn reading_a_recycled_row_id_does_not_open_a_different_matching_message() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("session.jsonl");
+    let prompt = |id, body| json!({
+        "type":"user","uuid":id,"sessionId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        "message":{"content":body}
+    });
+    lines(&file, &[prompt("first", "Old checkpoint")]);
+    let job = sources::Job::claude(file.clone(), None);
+    let mut index = Index::writer(&temp.path().join("index.sqlite")).unwrap();
+    index.import(&job).unwrap();
+    let hit = index.search("checkpoint").unwrap().remove(0);
+    fs::write(&file, "").unwrap();
+    lines(&file, &[prompt("replacement", "New checkpoint")]);
+    index.import(&job).unwrap();
+    let new_hit = index.search("checkpoint").unwrap().remove(0);
+    assert_eq!(hit.id, new_hit.id);
+    assert!(index.passages(&hit.session.key, Some(hit.id), Some(&hit.message_key), Some("checkpoint")).unwrap().is_empty());
+    assert_eq!(index.passages(&new_hit.session.key, Some(new_hit.id), Some(&new_hit.message_key), Some("checkpoint")).unwrap().len(), 1);
+}
+
+#[test]
+fn replacing_a_transcript_with_a_directory_removes_its_stale_index_entries() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("session.jsonl");
+    lines(&file, &[json!({
+        "type":"user","uuid":"first","sessionId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        "message":{"content":"Old checkpoint"}
+    })]);
+    let job = sources::Job::claude(file.clone(), None);
+    let mut index = Index::writer(&temp.path().join("index.sqlite")).unwrap();
+    index.import(&job).unwrap();
+    fs::remove_file(&file).unwrap();
+    fs::create_dir(&file).unwrap();
+    assert!(index.prune(&Default::default()).unwrap());
+    assert!(index.search("checkpoint").unwrap().is_empty());
+}
+
+#[test]
+fn handoffs_cannot_escape_the_source_directory() {
+    let temp = tempfile::tempdir().unwrap();
+    let handoffs = temp.path().join("handoffs");
+    fs::create_dir(&handoffs).unwrap();
+    let permitted = handoffs.join("example.md");
+    let outside = temp.path().join("outside.md");
+    fs::write(&permitted, "Allowed synthetic handoff").unwrap();
+    fs::write(&outside, "Outside synthetic file").unwrap();
+    assert_eq!(desk::handoff(temp.path(), "example.md").unwrap(), "Allowed synthetic handoff");
+    assert!(desk::handoff(temp.path(), "../outside.md").is_err());
+    assert!(desk::handoff(temp.path(), outside.to_str().unwrap()).is_err());
+    assert_eq!(fs::read_to_string(permitted).unwrap(), "Allowed synthetic handoff");
+}
+
+#[test]
+#[ignore = "large synthetic transcript smoke test; run explicitly"]
+fn large_transcript_import_is_incremental() {
+    use std::time::Instant;
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("session.jsonl");
+    let tool = json!({"type":"tool_result","payload":"x".repeat(1024 * 1024)}).to_string();
+    {
+        let mut writer = std::io::BufWriter::new(fs::File::create(&file).unwrap());
+        for _ in 0..96 {
+            writeln!(writer, "{tool}").unwrap();
+        }
+    }
+    let prompt = |id, body| json!({
+        "type":"user","uuid":id,"sessionId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+        "message":{"content":body}
+    });
+    lines(&file, &[prompt("first", "Synthetic checkpoint")]);
+    let job = sources::Job::claude(file.clone(), None);
+    let mut index = Index::writer(&temp.path().join("index.sqlite")).unwrap();
+    let started = Instant::now();
+    assert!(index.import(&job).unwrap());
+    let initial = started.elapsed();
+    let started = Instant::now();
+    assert!(!index.import(&job).unwrap());
+    let unchanged = started.elapsed();
+    let first = index.search("checkpoint").unwrap().remove(0);
+    lines(&file, &[prompt("second", "Another checkpoint")]);
+    let started = Instant::now();
+    assert!(index.import(&job).unwrap());
+    let append = started.elapsed();
+    let hits = index.search("checkpoint").unwrap();
+    assert_eq!(hits.len(), 2);
+    assert!(hits.iter().any(|hit| hit.id == first.id));
+    println!("{} MiB synthetic transcript: initial {initial:?}, unchanged {unchanged:?}, append {append:?}", fs::metadata(&file).unwrap().len() / (1024 * 1024));
 }

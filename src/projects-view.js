@@ -15,8 +15,8 @@ function action(label, attrs, primary = false) {
   return `<button type="button" class="btn${primary ? ' project-action' : ''}" ${attrs}>${label}</button>`;
 }
 
-function sessionAction(session, message = '') {
-  const attrs = `data-id="${esc(session.key)}" data-message="${esc(message)}" data-title="${esc(titleOf(session))}"`;
+function sessionAction(session, message = '', messageKey = '') {
+  const attrs = `data-id="${esc(session.key)}" data-message="${esc(message)}" data-message-key="${esc(encodeURIComponent(messageKey))}" data-title="${esc(titleOf(session))}"`;
   const read = action('Read', `data-open="read" ${attrs}`, !session.canContinue);
   if (!session.canContinue) return read;
   return (message === '' ? '' : read) + action('Continue', `data-open="continue" ${attrs}`, true);
@@ -48,7 +48,7 @@ export function projectRows(rows) {
 }
 
 export function searchRows(hits) {
-  return hits.map(({ session, snippet, id, role, at }) => `<li class="project-row project-hit">
+  return hits.map(({ session, snippet, id, messageKey, role, at }) => `<li class="project-row project-hit">
     <div class="project-row-text">
       <strong title="${esc(titleOf(session))}">${esc(titleOf(session))}</strong>
       <div class="project-meta">${provider(session)}<span title="${esc(session.folder)}">${esc([
@@ -56,8 +56,28 @@ export function searchRows(hits) {
       ].filter(Boolean).join(' · '))}</span></div>
       <p>${esc(snippet)}</p>
     </div>
-    <div class="project-actions">${sessionAction(session, id)}</div>
+    <div class="project-actions">${sessionAction(session, id, messageKey)}</div>
   </li>`).join('');
+}
+
+// Index notifications and polling can arrive while a database query is still running.
+// Keep one request active and only the latest pending refresh.
+export function coalesceLatest(run) {
+  let running = false, queued;
+  return async (...args) => {
+    queued = args;
+    if (running) return;
+    running = true;
+    try {
+      while (queued) {
+        const next = queued;
+        queued = undefined;
+        await run(...next);
+      }
+    } finally {
+      running = false;
+    }
+  };
 }
 
 export function connectProjects(invoke, { live, review }) {
@@ -89,18 +109,20 @@ export function connectProjects(invoke, { live, review }) {
     for (const button of list.querySelectorAll('button')) {
       button.disabled = pending.has(button.dataset.id);
       if (focused && focused.id === button.dataset.id && focused.pin === button.dataset.pin
-        && focused.open === button.dataset.open && focused.message === button.dataset.message) {
+        && focused.open === button.dataset.open && focused.message === button.dataset.message
+        && focused.messageKey === button.dataset.messageKey) {
         button.focus({ preventScroll: true });
       }
     }
   }
 
-  async function loadDesk() {
+  const loadDesk = coalesceLatest(async () => {
     if (!visible || searching || reading || !status?.ready) return;
     const ticket = ++deskRequest;
+    const requestedFolder = folder;
     try {
-      const desk = await invoke('project_desk', { folder });
-      if (ticket !== deskRequest || !visible || searching || reading) return;
+      const desk = await invoke('project_desk', { folder: requestedFolder });
+      if (ticket !== deskRequest || requestedFolder !== folder || !visible || searching || reading) return;
       const selected = desk.selected;
       if (folder !== null || selected) folder = selected;
       const folders = desk.folders.some(row => row.path === selected) || !selected ? desk.folders
@@ -125,43 +147,67 @@ export function connectProjects(invoke, { live, review }) {
         if (kind === 'pinned') $(id).parentElement.hidden = rows.length === 0;
         else $(`${id}-empty`).hidden = rows.length !== 0 || (kind === 'recent' && status.building);
       }
+      showStatus();
     } catch (error) {
-      if (ticket === deskRequest && visible && !searching && !reading) note.textContent = String(error);
+      if (ticket === deskRequest && requestedFolder === folder && visible && !searching && !reading) note.textContent = String(error);
     }
+  });
+
+  function chooseFolder(next) {
+    if (folder === next) return;
+    folder = next;
+    $('project-action-status').replaceChildren();
+    $('project-path').textContent = next;
+    $('project-path').title = next;
+    $('project-path').hidden = !next;
+    for (const [kind, id] of sections) {
+      replaceRows($(id), '');
+      if (kind === 'pinned') $(id).parentElement.hidden = true;
+      else $(`${id}-empty`).hidden = true;
+    }
+    note.textContent = 'Loading project…';
+    loadDesk();
   }
+
+  const runSearch = coalesceLatest(async (ticket, query) => {
+    if (ticket !== searchRequest || !visible || !searching || reading || !status?.ready) return;
+    matches.setAttribute('aria-busy', 'true');
+    try {
+      const hits = await invoke('project_search', { query });
+      if (ticket !== searchRequest) return;
+      replaceRows(matches, searchRows(hits));
+      showStatus();
+      if (!hits.length && !status.building) searchNote.textContent = 'No matching messages.';
+    } catch (error) {
+      if (ticket === searchRequest) {
+        replaceRows(matches, '');
+        searchNote.textContent = String(error);
+      }
+    } finally {
+      if (ticket === searchRequest) matches.removeAttribute('aria-busy');
+    }
+  });
 
   function queueSearch(delay = 95) {
     clearTimeout(timer);
-    const ticket = ++searchRequest;
     if (!visible || !searching || reading) return;
     const query = input.value.trim();
     showStatus();
     const changed = query !== lastQuery;
     if (changed) {
+      searchRequest++;
       lastQuery = query;
       replaceRows(matches, '');
     }
     if (!invoke || !status?.ready || (query.match(/[\p{L}\p{N}]/gu)?.length ?? 0) < 2) {
+      searchRequest++;
       if (!changed) replaceRows(matches, '');
       matches.removeAttribute('aria-busy');
       return;
     }
     matches.setAttribute('aria-busy', 'true');
-    timer = setTimeout(async () => {
-      try {
-        const hits = await invoke('project_search', { query });
-        if (ticket !== searchRequest) return;
-        replaceRows(matches, searchRows(hits));
-        if (!hits.length && !status.building) searchNote.textContent = 'No matching messages.';
-      } catch (error) {
-        if (ticket === searchRequest) {
-          replaceRows(matches, '');
-          searchNote.textContent = String(error);
-        }
-      } finally {
-        if (ticket === searchRequest) matches.removeAttribute('aria-busy');
-      }
-    }, delay);
+    const ticket = searchRequest;
+    timer = setTimeout(() => runSearch(ticket, query), delay);
   }
 
   function contents() {
@@ -201,7 +247,7 @@ export function connectProjects(invoke, { live, review }) {
   }
 
   async function read(button, handoff = false) {
-    const { id, title, message } = button.dataset;
+    const { id, title, message, messageKey } = button.dataset;
     if (!reading) {
       opener = button;
       scroll = panel.scrollTop;
@@ -220,12 +266,18 @@ export function connectProjects(invoke, { live, review }) {
     $('project-back').focus({ preventScroll: true });
     try {
       const result = await invoke(handoff ? 'project_handoff' : 'project_passages',
-        handoff ? { id } : { id, message: message ? Number(message) : null });
+        handoff ? { id } : {
+          id, message: message ? Number(message) : null,
+          messageKey: messageKey ? decodeURIComponent(messageKey) : null,
+          query: message ? lastQuery : null,
+        });
       if (ticket !== readRequest || !visible) return;
       body.innerHTML = handoff ? `<pre>${esc(result)}</pre>` : result.map(row => `<section class="project-passage">
-        <h2>${row.role === 'assistant' ? 'Answer' : 'Prompt'}</h2><pre>${esc(row.text)}</pre>
+        <h2>${row.role === 'assistant' ? 'Answer' : 'Prompt'}${row.preview === 'excerpt' ? ' · Matching excerpt' : row.preview === 'truncated' ? ' · Truncated preview' : ''}</h2><pre>${esc(row.text)}</pre>
       </section>`).join('');
-      $('project-reader-status').textContent = !handoff && !result.length ? 'No indexed messages in this session.' : '';
+      $('project-reader-status').textContent = !handoff && !result.length
+        ? message ? 'This matching message is no longer available. Return to search to refresh.' : 'No indexed messages in this session.'
+        : '';
       const match = handoff ? -1 : result.findIndex(row => row.id === Number(message));
       if (match >= 0) body.children[match]?.scrollIntoView({ block: 'center' });
     } catch (error) {
@@ -278,18 +330,13 @@ export function connectProjects(invoke, { live, review }) {
   input.addEventListener('input', event => { if (!event.isComposing) queueSearch(); });
   input.addEventListener('compositionend', () => queueSearch());
   selector.addEventListener('change', () => {
-    folder = selector.value;
-    $('project-action-status').replaceChildren();
-    loadDesk();
+    chooseFolder(selector.value);
   });
   $('project-browse').addEventListener('click', async () => {
     if (!invoke) return;
     try {
       const selected = await invoke('task_browse', { folder });
-      if (selected) {
-        folder = selected;
-        loadDesk();
-      }
+      if (selected) chooseFolder(selected);
     } catch (error) {
       note.textContent = String(error);
     }

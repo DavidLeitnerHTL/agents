@@ -163,14 +163,14 @@ pub(super) fn load(
         visit(path, 0);
     }
     let mut handoffs = Vec::new();
+    let known: Vec<_> = folders
+        .values()
+        .map(|folder| folder.path.as_str())
+        .collect();
     for (id, path, at) in handoff_files(root) {
         let Ok(body) = read_text(&path, 12 * 1024) else {
             continue;
         };
-        let known: Vec<_> = folders
-            .values()
-            .map(|folder| folder.path.as_str())
-            .collect();
         let folder = handoff_folder(&id, &body, &known).unwrap_or_default();
         let title = body
             .lines()
@@ -376,7 +376,7 @@ fn worker_row(worker: &Value) -> Option<Row> {
     Some(row)
 }
 
-fn handoff_files(root: &Path) -> Vec<(String, PathBuf, i64)> {
+fn handoff_files(root: &Path) -> impl Iterator<Item = (String, PathBuf, i64)> {
     fs::read_dir(root.join("handoffs"))
         .into_iter()
         .flatten()
@@ -391,12 +391,10 @@ fn handoff_files(root: &Path) -> Vec<(String, PathBuf, i64)> {
                 chrono::DateTime::<chrono::Utc>::from(meta.modified().ok()?).timestamp_millis();
             Some((file.file_name().to_str()?.into(), path, at))
         })
-        .collect()
 }
 
 pub(super) fn handoff(root: &Path, id: &str) -> Result<String> {
     let (_, path, _) = handoff_files(root)
-        .into_iter()
         .find(|(name, _, _)| name == id)
         .ok_or("This handoff is no longer available.")?;
     Ok(read_text(&path, 1024 * 1024)?)

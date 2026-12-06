@@ -137,7 +137,7 @@ export function connectRuns(invoke) {
 
   const reviewButton = id => [...list.querySelectorAll('[data-review]')].find(button => button.dataset.review === id);
 
-  function selectTab(next, resetScroll = true) {
+  function selectTab(next, resetScroll = true, refresh = true) {
     const lastId = selected?.id;
     selected = null;
     reviewData = null;
@@ -157,12 +157,13 @@ export function connectRuns(invoke) {
       $('runs').scrollTop = listScroll;
       reviewButton(lastId)?.focus({ preventScroll: true });
     }
-    load();
+    if (refresh) load();
   }
 
   async function openReview(id, entry) {
     const row = rows.find(row => row.id === id) ?? entry;
     if (!row) return;
+    if (routing) selectTab(false, true, false);
     selected = row;
     reviewData = null;
     content.replaceChildren();

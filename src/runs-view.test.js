@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { receiptHtml, reviewHtml, routingHtml } from './runs-view.js';
+import { connectRuns, receiptHtml, reviewHtml, routingHtml } from './runs-view.js';
 
 test('receipts show the recorded route and missing folder honestly', () => {
   const html = receiptHtml({
@@ -37,4 +37,36 @@ test('routing gives a denominator and preserves unknown durations', () => {
   assert.match(html, /1 of 4 runs · 25%/);
   assert.match(html, /No timed completions/);
   assert.match(html, /12 s/);
+});
+
+test('opening a receipt from Projects selects the Receipts tab even after Routing', async t => {
+  const nodes = new Map();
+  function element() {
+    return {
+      listeners: {}, attributes: {}, dataset: {},
+      addEventListener(name, fn) { this.listeners[name] = fn; },
+      setAttribute(name, value) { this.attributes[name] = value; },
+      replaceChildren() {}, focus() {}, querySelectorAll() { return []; },
+    };
+  }
+  const tabs = ['receipts', 'routing'].map(runs => Object.assign(element(), { dataset: { runs } }));
+  nodes.set('runs-tabs', { querySelectorAll: () => tabs });
+  const previous = globalThis.document;
+  globalThis.document = {
+    getElementById(id) {
+      if (!nodes.has(id)) nodes.set(id, element());
+      return nodes.get(id);
+    },
+  };
+  t.after(() => {
+    if (previous === undefined) delete globalThis.document;
+    else globalThis.document = previous;
+  });
+  const runs = connectRuns(async () => ({ summary: 'Example summary', diff: null }));
+  tabs[1].listeners.click();
+  assert.equal(tabs[1].attributes['aria-pressed'], 'true');
+  await runs.open('done:example', { id: 'done:example', title: 'Example', folder: 'X:/example' });
+  assert.equal(tabs[0].attributes['aria-pressed'], 'true');
+  assert.equal(tabs[1].attributes['aria-pressed'], 'false');
+  assert.equal(nodes.get('run-review').hidden, false);
 });

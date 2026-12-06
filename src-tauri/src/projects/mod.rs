@@ -225,11 +225,7 @@ pub(crate) async fn project_desk(
 
 #[tauri::command]
 pub(crate) async fn project_search(query: String) -> Result<Vec<Hit>, String> {
-    background(move || {
-        let query: String = query.chars().take(250).collect();
-        reader()?.search(&query)
-    })
-    .await
+    background(move || reader()?.search(&query)).await
 }
 
 #[tauri::command]
@@ -273,8 +269,13 @@ pub(crate) async fn project_open(
 pub(crate) async fn project_passages(
     id: String,
     message: Option<i64>,
+    message_key: Option<String>,
+    query: Option<String>,
 ) -> Result<Vec<Passage>, String> {
-    background(move || reader()?.passages(&id, message)).await
+    background(move || {
+        reader()?.passages(&id, message, message_key.as_deref(), query.as_deref())
+    })
+    .await
 }
 
 #[tauri::command]

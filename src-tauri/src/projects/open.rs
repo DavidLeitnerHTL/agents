@@ -17,7 +17,7 @@ pub(super) fn session(session: Session, snapshot: Option<&Value>) -> Result<(), 
                 .join("sessions")
                 .join(&session.id)
                 .join("meta.json")
-            || !session.source.is_file()
+            || !std::fs::symlink_metadata(&session.source).is_ok_and(|meta| meta.is_file())
         {
             return Err("The original CoS session is unavailable.".into());
         }
@@ -31,7 +31,7 @@ pub(super) fn session(session: Session, snapshot: Option<&Value>) -> Result<(), 
         let token = field("/actions/token").ok_or("V-Notch did not publish its focus action.")?;
         return crate::actions::post(url, token, "focus", &session.id);
     }
-    if !session.source.is_file() {
+    if !std::fs::symlink_metadata(&session.source).is_ok_and(|meta| meta.is_file()) {
         return Err("The original transcript is unavailable.".into());
     }
     if session.provider == Provider::Codex {
@@ -43,16 +43,21 @@ pub(super) fn session(session: Session, snapshot: Option<&Value>) -> Result<(), 
         if !session.source.starts_with(home.join("sessions")) {
             return Err("This Codex session has been archived.".into());
         }
-        if sources::workers(&root, true).iter().any(|worker| {
-            worker["provider"] == "codex"
-                && worker["account"] == session.account
-                && folder_key(sources::string(worker, "dir")) == folder_key(&session.folder)
-                && sources::time(&worker["startedAt"]) <= session.at
-        }) {
+        if sources::workers(&root, true)
+            .iter()
+            .any(|worker| uses_codex_session(worker, &session))
+        {
             return Err("An Orchestra worker is using this Codex slot and folder.".into());
         }
     }
     terminal(&session)
+}
+
+pub(super) fn uses_codex_session(worker: &Value, session: &Session) -> bool {
+    worker["provider"] == "codex"
+        && sources::string(worker, "account") == session.account
+        && folder_key(sources::string(worker, "dir")) == folder_key(&session.folder)
+        && sources::time(&worker["startedAt"]) <= session.at
 }
 
 #[cfg(windows)]
