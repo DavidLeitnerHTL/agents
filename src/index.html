@@ -14,6 +14,7 @@
         <nav class="seg view-switch" aria-label="Agents view">
           <button type="button" data-view="live" aria-pressed="true" aria-controls="board timeline">Live</button>
           <button type="button" data-view="tasks" aria-pressed="false" aria-controls="tasks">Tasks</button>
+          <button type="button" data-view="runs" aria-pressed="false" aria-controls="runs">Runs</button>
           <button type="button" data-view="activity" aria-pressed="false" aria-controls="activity">Needs You</button>
           <button type="button" data-view="tokens" aria-pressed="false" aria-controls="tokens">Tokens</button>
         </nav>
@@ -32,6 +33,17 @@
           <button type="button" data-activity="now" aria-pressed="true">Now</button>
           <button type="button" data-activity="history" aria-pressed="false">History</button>
         </div>
+        <div class="seg" id="runs-tabs" role="group" aria-label="Runs view" hidden>
+          <button type="button" data-runs="receipts" aria-pressed="true" aria-controls="run-list">Receipts</button>
+          <button type="button" data-runs="routing" aria-pressed="false" aria-controls="run-list">Routing</button>
+        </div>
+        <details class="connections usage-export" id="usage-export" hidden>
+          <summary>Export</summary>
+          <div class="connection-panel">
+            <button type="button" class="btn" data-export="csv" disabled>Save CSV…</button>
+            <button type="button" class="btn" data-export="json" disabled>Save JSON…</button>
+          </div>
+        </details>
         <details class="connections" id="connections">
           <summary><i aria-hidden="true"></i>Connections<span class="num" id="connection-count"></span></summary>
           <div class="connection-panel scroll" id="connection-panel"></div>
@@ -122,6 +134,34 @@
             <ul class="task-rows" id="task-runs" aria-label="Task routes" aria-live="polite"></ul>
           </section>
         </aside>
+      </div>
+    </main>
+    <main class="runs scroll" id="runs" aria-label="Runs" hidden>
+      <div class="runs-content">
+        <div id="run-list">
+          <div class="runs-heading">
+            <h1 id="run-heading">Run receipts</h1>
+            <div class="run-filters">
+              <label>Project <select id="run-project"><option value="">All projects</option></select></label>
+              <label id="run-day-filter">Day <select id="run-day"><option value="">All days</option></select></label>
+              <label id="routing-range-filter" hidden>Range <select id="routing-range">
+                <option value="today">Today</option><option value="7d">Last 7 days</option>
+                <option value="30d" selected>Last 30 days</option><option value="all">All time</option>
+              </select></label>
+            </div>
+          </div>
+          <p class="run-note" id="run-status" role="status">Reading run history…</p>
+          <div id="run-receipts"></div>
+          <button type="button" class="btn" id="run-more" hidden>Show more runs</button>
+          <div id="routing-results" hidden></div>
+        </div>
+        <article class="run-review" id="run-review" hidden>
+          <button type="button" class="btn" id="run-back">← Back to runs</button>
+          <h1 id="run-review-title"></h1>
+          <p class="run-note" id="run-review-folder"></p>
+          <p class="run-note" id="run-review-status" role="status"></p>
+          <div id="run-review-content"></div>
+        </article>
       </div>
     </main>
     <main class="usage scroll" id="tokens" aria-label="Tokens" hidden></main>

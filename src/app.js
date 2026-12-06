@@ -4,10 +4,13 @@ import { enablePan } from './pan-view.js';
 import { progressText, usageHtml } from './usage-view.js';
 import { connectionsHtml, historyDaysHtml, historyHtml, needsHtml } from './activity-view.js';
 import { connectTasks } from './tasks-view.js';
+import { connectRuns } from './runs-view.js';
 
 const tauri = window.__TAURI__;
 const $ = id => document.getElementById(id);
 const showTasks = connectTasks(tauri ? (command, args) => tauri.core.invoke(command, args) : null);
+const runs = connectRuns(tauri ? (command, args) => tauri.core.invoke(command, args) : null);
+const exportButtons = [...$('usage-export').querySelectorAll('[data-export]')];
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const reduced = motion.matches;
 const preview = { static: new URLSearchParams(location.search).has('static') };
@@ -21,6 +24,7 @@ const state = {
 let edges = [];
 let liveFrame;
 let usageRequest = 0;
+let exportingUsage = false;
 let activityRequest = 0;
 let historyRequest = 0;
 const openedNeeds = new Set();
@@ -157,6 +161,26 @@ function showUsageStatus(text, error = '') {
   status.title = error;
 }
 
+function updateExportButtons() {
+  for (const button of exportButtons) button.disabled = exportingUsage || !state.usage?.lastScan;
+}
+
+for (const button of exportButtons) button.addEventListener('click', async () => {
+  exportingUsage = true;
+  updateExportButtons();
+  $('usage-export').open = false;
+  $('usage-export').querySelector('summary').focus();
+  try {
+    const saved = await tauri.core.invoke('usage_export', { range: state.usageRange, format: button.dataset.export });
+    if (saved && state.view === 'tokens') showUsageStatus('Usage export saved');
+  } catch (error) {
+    if (state.view === 'tokens') showUsageStatus(String(error));
+  } finally {
+    exportingUsage = false;
+    updateExportButtons();
+  }
+});
+
 async function loadUsage() {
   if (state.view !== 'tokens') return;
   if (!tauri) {
@@ -168,6 +192,7 @@ async function loadUsage() {
     const data = await tauri.core.invoke('usage_summary', { range: state.usageRange });
     if (request !== usageRequest || state.view !== 'tokens') return;
     state.usage = data;
+    updateExportButtons();
     showUsageStatus(data.error ? 'Usage scan failed' : progressText(data.progress, !data.lastScan), data.error ?? '');
     const panel = $('tokens');
     const expanded = new Set([...panel.querySelectorAll('details[open]')].map(el => el.dataset.usageDetail));
@@ -299,20 +324,25 @@ async function openNeed(id) {
 }
 
 function setView(view, workerId) {
-  state.view = ['tokens', 'activity', 'tasks'].includes(view) ? view : 'live';
+  state.view = ['tokens', 'activity', 'tasks', 'runs'].includes(view) ? view : 'live';
   const tokens = state.view === 'tokens';
   const activity = state.view === 'activity';
   const tasks = state.view === 'tasks';
+  const reviewingRuns = state.view === 'runs';
   try { localStorage.setItem('agents.view', state.view); } catch {}
   document.body.classList.toggle('view-tokens', tokens);
   document.body.classList.toggle('view-activity', activity);
   document.body.classList.toggle('view-tasks', tasks);
+  document.body.classList.toggle('view-runs', reviewingRuns);
   for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === state.view));
   for (const id of ['header', 'live-range', 'board', 'timeline', 'inspector']) $(id).hidden = state.view !== 'live';
-  for (const id of ['usage-status', 'usage-range', 'tokens']) $(id).hidden = !tokens;
+  for (const id of ['usage-status', 'usage-range', 'usage-export', 'tokens']) $(id).hidden = !tokens;
+  if (!tokens) $('usage-export').open = false;
   for (const id of ['activity-tabs', 'activity']) $(id).hidden = !activity;
   $('tasks').hidden = !tasks;
+  for (const id of ['runs-tabs', 'runs']) $(id).hidden = !reviewingRuns;
   showTasks(tasks, workerId);
+  runs.show(reviewingRuns);
   cancelAnimationFrame(liveFrame);
   if (tokens) {
     if (!state.usage) showUsageStatus(progressText(null, true));
@@ -320,7 +350,7 @@ function setView(view, workerId) {
   } else if (activity) {
     renderActivity();
     loadHistory();
-  } else if (!tasks) {
+  } else if (state.view === 'live') {
     render();
     if (!reduced && !preview.static) liveFrame = requestAnimationFrame(loop);
   }
@@ -345,16 +375,18 @@ $('history-day').addEventListener('change', event => {
   renderActivity();
   loadHistory();
 });
-document.addEventListener('click', event => {
-  if (!$('connections').contains(event.target)) $('connections').open = false;
-});
-$('connections').addEventListener('keydown', event => {
-  if (event.key === 'Escape' && $('connections').open) {
-    event.stopPropagation();
-    $('connections').open = false;
-    $('connections').querySelector('summary').focus();
-  }
-});
+for (const disclosure of [$('connections'), $('usage-export')]) {
+  document.addEventListener('click', event => {
+    if (!disclosure.contains(event.target)) disclosure.open = false;
+  });
+  disclosure.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && disclosure.open) {
+      event.stopPropagation();
+      disclosure.open = false;
+      disclosure.querySelector('summary').focus();
+    }
+  });
+}
 for (const b of $('usage-range').querySelectorAll('button')) b.addEventListener('click', () => {
   state.usageRange = b.dataset.range;
   for (const x of $('usage-range').querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
@@ -370,6 +402,7 @@ async function start() {
     });
     await tauri.event.listen('usage-scan-finished', () => loadUsage());
     await tauri.event.listen('activity-changed', loadActivity);
+    await tauri.event.listen('runs-changed', runs.refresh);
     loadActivity();
   } else {
     // Browser preview: index.html?fixture=busy, times moved to now.

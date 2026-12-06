@@ -35,9 +35,21 @@ reports when the worker ends with the correction still queued. Presets and run r
 in `%LOCALAPPDATA%\Agents\tasks`. Set `AGENTS_ORCHESTRA` to the scripts folder if Orchestra is installed
 outside `%USERPROFILE%\Desktop\Projekte\ai\orchestra`.
 
+Open **Runs → Receipts** to browse Orchestra completions by day and project. A receipt shows the
+final route, outcome, duration, and any recorded switches or fallback. **Review** opens the saved
+worker summary and the project's current staged, unstaged, and untracked changes. Expand a file
+to read its patch. The diff can include changes from other work in the same folder.
+Orchestra's older log entries may contain only the project name. Agents keeps worker details it
+finds before Orchestra prunes them in `%LOCALAPPDATA%\Agents\runs`.
+
+Open **Runs → Routing** and choose a range to see recorded slot switches, fallbacks and median
+successful-run times grouped by final provider and account. A fallback's duration covers the whole run.
+
 The Tokens tab reads local Claude and Codex transcripts in the background and stores their usage in
 `%LOCALAPPDATA%\Agents\usage` so imported history survives transcript cleanup. CoS tool-session and visible-text
 estimates appear separately from the recorded totals. Source coverage shows the dates available to the ledger.
+Choose a Tokens range and use **Export** to save CSV or JSON with aggregate rows by provider,
+account, model, project, and day, plus source coverage and estimate flags.
 Run `agents.exe --scan-usage` for a one-time scan with no window. In PowerShell, use `Start-Process` with
 `-Wait` and `-RedirectStandardOutput` to capture its JSON report.
 

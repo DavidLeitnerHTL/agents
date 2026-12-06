@@ -9,6 +9,7 @@
       "../src/app.css",
       "../src/app.js",
       "../src/tasks-view.js",
+      "../src/runs-view.js",
       "../src/activity-view.js",
       "../src/model.js",
       "../src/pan-view.js",

@@ -1,6 +1,5 @@
 mod followup;
 mod orchestra;
-mod picker;
 #[cfg(test)]
 mod tests;
 
@@ -381,7 +380,7 @@ pub(crate) async fn task_browse(
     window: tauri::WebviewWindow,
     folder: Option<String>,
 ) -> Result<Option<String>, String> {
-    picker::browse(window, folder).await
+    crate::picker::browse(window, folder).await
 }
 
 #[tauri::command]

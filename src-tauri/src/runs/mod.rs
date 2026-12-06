@@ -1,0 +1,406 @@
+mod diff;
+#[cfg(test)]
+mod tests;
+
+use crate::activity::orchestra::orchestra_dir;
+use crate::orchestra_log::LogCursor;
+use chrono::{DateTime, Days, Local, NaiveDate, Utc};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use tauri::{AppHandle, Emitter};
+
+#[derive(Clone, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Receipt {
+    id: String,
+    title: String,
+    project: String,
+    folder: Option<String>,
+    provider: String,
+    account: Option<String>,
+    model: Option<String>,
+    switched_from: Vec<String>,
+    fallback_from: Option<String>,
+    ended_at: DateTime<Utc>,
+    duration_sec: Option<f64>,
+    exit: i64,
+    summary: Option<String>,
+}
+
+impl Receipt {
+    fn parse(row: &Value, id: String, done: bool) -> Option<Self> {
+        let text = |key| row[key].as_str().filter(|s| !s.trim().is_empty());
+        let provider = text("provider")?;
+        let account_key = if provider == "chat" {
+            "chatAccount"
+        } else {
+            "account"
+        };
+        let switched_from = match &row["switchedFrom"] {
+            Value::Array(values) => values
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_owned)
+                .collect(),
+            Value::String(value) => vec![value.clone()],
+            _ => Vec::new(),
+        };
+        Some(Self {
+            id,
+            title: text("title").unwrap_or("Orchestra worker").into(),
+            project: text("project").unwrap_or_default().into(),
+            folder: done.then(|| text("dir").map(str::to_owned)).flatten(),
+            provider: provider.into(),
+            account: text(account_key).map(str::to_owned),
+            model: text("model").map(str::to_owned),
+            switched_from,
+            fallback_from: text("fallbackFrom").map(str::to_owned),
+            ended_at: text(if done { "endedAt" } else { "ts" })?.parse().ok()?,
+            duration_sec: row["durationSec"].as_f64().filter(|sec| *sec >= 0.0),
+            exit: row["exit"].as_i64()?,
+            summary: done.then(|| text("summary").map(str::to_owned)).flatten(),
+        })
+    }
+
+    fn day(&self) -> NaiveDate {
+        self.ended_at.with_timezone(&Local).date_naive()
+    }
+
+    fn match_key(&self) -> (String, String, String, i64) {
+        (
+            self.provider.clone(),
+            self.project.clone(),
+            self.title.clone(),
+            self.exit,
+        )
+    }
+}
+
+fn merge(mut log: Vec<Receipt>, done: impl IntoIterator<Item = Receipt>) -> Vec<Receipt> {
+    let mut groups = HashMap::<_, Vec<usize>>::new();
+    for (index, row) in log.iter().enumerate() {
+        groups.entry(row.match_key()).or_default().push(index);
+    }
+    let mut workers: Vec<_> = done.into_iter().collect();
+    workers.sort_by(|a, b| b.ended_at.cmp(&a.ended_at).then_with(|| a.id.cmp(&b.id)));
+    let mut paired = Vec::new();
+    let mut unpaired = Vec::new();
+    for worker in workers {
+        // The script writes the done file just before appending the run to the log.
+        if let Some(indices) = groups.get_mut(&worker.match_key()) {
+            let candidate = indices
+                .iter()
+                .enumerate()
+                .filter_map(|(position, &index)| {
+                    let row = &log[index];
+                    if matches!((&worker.account, &row.account), (Some(a), Some(b)) if a != b) {
+                        return None;
+                    }
+                    let delay = (row.ended_at - worker.ended_at).num_milliseconds();
+                    (0..=30_000).contains(&delay).then_some((delay, position))
+                })
+                .min();
+            if let Some((_, position)) = candidate {
+                paired.push((indices.swap_remove(position), worker));
+                continue;
+            }
+        }
+        unpaired.push(worker);
+    }
+    drop(groups);
+    for (index, worker) in paired {
+        let row = &mut log[index];
+        row.folder = worker.folder;
+        row.summary = worker.summary;
+        row.model = row.model.take().or(worker.model);
+        row.account = row.account.take().or(worker.account);
+        row.duration_sec = row.duration_sec.or(worker.duration_sec);
+    }
+    log.extend(unpaired);
+    log.sort_by(|a, b| b.ended_at.cmp(&a.ended_at).then_with(|| a.id.cmp(&b.id)));
+    log
+}
+
+#[derive(Default)]
+struct Index {
+    cursor: LogCursor,
+    log: Vec<Receipt>,
+    done: BTreeMap<String, Receipt>,
+    rows: Arc<Vec<Receipt>>,
+    dirty: bool,
+    archive_error: Option<String>,
+}
+
+impl Index {
+    fn load(archive: Option<&Path>) -> Self {
+        let mut index = Self::default();
+        if let Some(path) = archive {
+            match fs::read(path) {
+                Ok(bytes) => match serde_json::from_slice(&bytes) {
+                    Ok(done) => index.done = done,
+                    Err(_) => {
+                        index.archive_error = Some("Saved worker details could not be read.".into())
+                    }
+                },
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(_) => {
+                    index.archive_error = Some("Saved worker details could not be read.".into())
+                }
+            }
+        }
+        index.rows = Arc::new(merge(Vec::new(), index.done.values().cloned()));
+        index
+    }
+
+    fn refresh(&mut self, source: &Path, archive: Option<&Path>) -> io::Result<()> {
+        let mut changed = false;
+        let update = self.cursor.read(&source.join("log.jsonl"));
+        if let Ok(Some(update)) = &update {
+            if update.reset {
+                self.log.clear();
+                changed = true;
+            }
+            self.log
+                .extend(update.rows.iter().filter_map(|(offset, row)| {
+                    Receipt::parse(row, format!("log:{offset}:{}", row["ts"].as_str()?), false)
+                }));
+            changed |= !update.rows.is_empty();
+        }
+        let done_error = match fs::read_dir(source.join("workers/done")) {
+            Ok(entries) => {
+                for entry in entries.flatten() {
+                    let path = entry.path();
+                    let Some(id) = path.file_stem().and_then(|id| id.to_str()) else {
+                        continue;
+                    };
+                    if path.extension().is_none_or(|ext| ext != "json")
+                        || self.done.contains_key(id)
+                    {
+                        continue;
+                    }
+                    let Some(row) = fs::read(&path)
+                        .ok()
+                        .and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok())
+                    else {
+                        continue;
+                    };
+                    if row["id"].as_str() == Some(id) {
+                        if let Some(receipt) = Receipt::parse(&row, format!("done:{id}"), true) {
+                            self.done.insert(id.into(), receipt);
+                            changed = true;
+                            self.dirty = true;
+                        }
+                    }
+                }
+                None
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => Some(error),
+        };
+        if changed {
+            self.rows = Arc::new(merge(self.log.clone(), self.done.values().cloned()));
+        }
+        if let Some(path) = archive.filter(|_| self.dirty && self.archive_error.is_none()) {
+            let parent = path
+                .parent()
+                .expect("the archive is in the Agents data folder");
+            fs::create_dir_all(parent)?;
+            let mut file = tempfile::NamedTempFile::new_in(parent)?;
+            serde_json::to_writer(&mut file, &self.done)?;
+            file.as_file().sync_all()?;
+            file.persist(path).map_err(|error| error.error)?;
+            self.dirty = false;
+        }
+        update?;
+        done_error.map_or(Ok(()), Err)
+    }
+}
+
+#[derive(Default)]
+struct Snapshot {
+    rows: Arc<Vec<Receipt>>,
+    status: Option<String>,
+}
+
+#[derive(Default)]
+pub(crate) struct Store(Mutex<Snapshot>);
+
+pub(crate) fn start(app: AppHandle, store: Arc<Store>) {
+    std::thread::spawn(move || {
+        let source = orchestra_dir();
+        let archive = std::env::var_os("LOCALAPPDATA")
+            .map(|dir| PathBuf::from(dir).join("Agents/runs/workers.json"));
+        let mut index = Index::load(archive.as_deref());
+        loop {
+            let status = index
+                .refresh(&source, archive.as_deref())
+                .err()
+                .map(|error| format!("Could not update run history. {error}"))
+                .or_else(|| index.archive_error.clone());
+            let changed = {
+                let mut snapshot = store.0.lock().unwrap();
+                let changed =
+                    !Arc::ptr_eq(&snapshot.rows, &index.rows) || snapshot.status != status;
+                snapshot.rows = index.rows.clone();
+                snapshot.status = status;
+                changed
+            };
+            if changed {
+                let _ = app.emit("runs-changed", ());
+            }
+            std::thread::sleep(std::time::Duration::from_secs(10));
+        }
+    });
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct RoutingGroup {
+    provider: String,
+    account: Option<String>,
+    completed: usize,
+    median_sec: Option<f64>,
+}
+
+#[derive(Default, Serialize)]
+struct Routing {
+    runs: usize,
+    switches: usize,
+    fallbacks: usize,
+    groups: Vec<RoutingGroup>,
+}
+
+fn routing<'a>(rows: impl Iterator<Item = &'a Receipt>) -> Routing {
+    let mut stats = Routing::default();
+    let mut groups = BTreeMap::<_, (usize, Vec<f64>)>::new();
+    for row in rows {
+        stats.runs += 1;
+        stats.switches += row.switched_from.len();
+        stats.fallbacks += usize::from(row.fallback_from.is_some());
+        let (completed, times) = groups.entry((&row.provider, &row.account)).or_default();
+        if row.exit == 0 {
+            *completed += 1;
+            times.extend(row.duration_sec);
+        }
+    }
+    for ((provider, account), (completed, mut times)) in groups {
+        times.sort_by(f64::total_cmp);
+        let count = times.len();
+        let median_sec = (count > 0).then(|| times[(count - 1) / 2] / 2.0 + times[count / 2] / 2.0);
+        stats.groups.push(RoutingGroup {
+            provider: provider.clone(),
+            account: account.clone(),
+            completed,
+            median_sec,
+        });
+    }
+    stats
+}
+
+#[derive(Serialize)]
+pub(crate) struct RunList {
+    rows: Vec<Receipt>,
+    days: BTreeSet<NaiveDate>,
+    projects: BTreeSet<String>,
+    routing: Routing,
+    status: Option<String>,
+}
+
+#[tauri::command]
+pub(crate) async fn run_history(
+    day: Option<NaiveDate>,
+    project: Option<String>,
+    range: Option<String>,
+    store: tauri::State<'_, Arc<Store>>,
+) -> Result<RunList, String> {
+    let (source, status) = {
+        let snapshot = store.0.lock().unwrap();
+        (snapshot.rows.clone(), snapshot.status.clone())
+    };
+    tauri::async_runtime::spawn_blocking(move || {
+        let today = Local::now().date_naive();
+        let since = match range.as_deref() {
+            Some("today") => Some(today),
+            Some("7d") => Some(today - Days::new(6)),
+            Some("30d") => Some(today - Days::new(29)),
+            Some("all") | None => None,
+            _ => return Err("Invalid routing range.".into()),
+        };
+        let selected = source
+            .iter()
+            .filter(|row| project.as_ref().is_none_or(|name| &row.project == name));
+        let routing = if range.is_some() {
+            routing(
+                selected
+                    .clone()
+                    .filter(|row| since.is_none_or(|since| (since..=today).contains(&row.day()))),
+            )
+        } else {
+            Routing::default()
+        };
+        Ok(RunList {
+            rows: if range.is_some() {
+                Vec::new()
+            } else {
+                selected
+                    .clone()
+                    .filter(|row| day.is_none_or(|day| row.day() == day))
+                    .cloned()
+                    .collect()
+            },
+            days: selected.map(Receipt::day).collect(),
+            projects: source
+                .iter()
+                .map(|row| row.project.clone())
+                .filter(|name| !name.is_empty())
+                .collect(),
+            routing,
+            status,
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Review {
+    summary: Option<String>,
+    diff: Option<diff::Diff>,
+    diff_error: Option<String>,
+}
+
+#[tauri::command]
+pub(crate) async fn run_review(
+    id: String,
+    store: tauri::State<'_, Arc<Store>>,
+) -> Result<Review, String> {
+    let rows = store.0.lock().unwrap().rows.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let row = rows
+            .iter()
+            .find(|row| row.id == id)
+            .ok_or("This receipt is no longer available.")?;
+        let result = row
+            .folder
+            .as_deref()
+            .map(|path| diff::read(Path::new(path)))
+            .transpose();
+        let (diff, diff_error) = match result {
+            Ok(diff) => (diff, None),
+            Err(error) => (None, Some(error)),
+        };
+        Ok(Review {
+            summary: row.summary.clone(),
+            diff,
+            diff_error,
+        })
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}

@@ -1,9 +1,12 @@
 mod claude;
 mod codex;
 mod cos;
+pub(crate) mod export;
 mod ledger;
 mod scan;
 
+#[cfg(test)]
+mod export_tests;
 #[cfg(test)]
 mod tests;
 
@@ -152,6 +155,7 @@ struct Coverage {
     account: String,
     first: NaiveDate,
     last: NaiveDate,
+    estimate: bool,
 }
 
 type CoverageIndex = BTreeMap<(Source, String), (NaiveDate, NaiveDate)>;
@@ -171,6 +175,7 @@ fn coverage_rows(index: CoverageIndex) -> Vec<Coverage> {
             account,
             first,
             last,
+            estimate: source.estimate(),
         })
         .collect()
 }
@@ -249,17 +254,35 @@ pub(crate) async fn usage_summary(
     range: String,
     store: tauri::State<'_, Arc<Store>>,
 ) -> Result<Summary, String> {
-    let (rows, report, progress, error) = {
-        let status = store.0.lock().unwrap();
-        (
-            status.rows.clone(),
-            status.report,
-            status.progress,
-            status.error.clone(),
-        )
-    };
+    tauri::async_runtime::spawn_blocking(summary_task(range, &store))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+fn summary_task(
+    range: String,
+    store: &Store,
+) -> impl FnOnce() -> Result<Summary, String> + Send + 'static {
+    let status = store.0.lock().unwrap();
+    let (rows, report, progress, error) = (
+        status.rows.clone(),
+        status.report,
+        status.progress,
+        status.error.clone(),
+    );
     let today = Local::now().date_naive();
-    let range_days = match range.as_str() {
+    move || summarize(&rows, &range, today, report, progress, error)
+}
+
+fn summarize(
+    rows: &[Row],
+    range: &str,
+    today: NaiveDate,
+    report: ScanReport,
+    progress: Option<Progress>,
+    error: Option<String>,
+) -> Result<Summary, String> {
+    let range_days = match range {
         "today" => Some(0),
         "7d" => Some(6),
         "30d" => Some(29),
@@ -283,7 +306,7 @@ pub(crate) async fn usage_summary(
     let mut models = BTreeMap::<_, Tokens>::new();
     let mut projects = BTreeMap::<_, Tokens>::new();
     let mut days = BTreeMap::<_, Tokens>::new();
-    for Row { bucket, tokens } in rows.iter() {
+    for Row { bucket, tokens } in rows {
         let source = bucket.source;
         let date = bucket.day;
         total += *tokens;
