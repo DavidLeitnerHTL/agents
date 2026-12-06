@@ -43,7 +43,7 @@ export function projectRows(rows) {
       <div class="project-row-text">
         <strong title="${esc(title.original)}">${esc(title.text)}</strong>
         <div class="project-meta">${provider(text)}${esc(meta)}</div>
-        ${originalTitleHtml(title)}
+        
       </div>
       <div class="project-actions">${open}${pin}</div>
     </li>`;

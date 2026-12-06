@@ -30,7 +30,7 @@ export function needsHtml(rows, opened = new Set(), errors = new Map(), pending 
       <div class="activity-main">
         <h2 title="${esc(title.original)}">${esc(title.text)}</h2>
         <p>${meta(row, 'No project')}</p>
-        ${originalTitleHtml(title)}
+        
         ${show ? `<p class="activity-detail">${esc(row.detail)}</p>` : ''}
         ${errors.has(row.id) ? `<p class="tone-alert" role="status">${esc(errors.get(row.id))}</p>` : ''}
       </div>
@@ -61,7 +61,7 @@ export function historyHtml(rows, error = false) {
     : rows.length ? `<ul class="activity-list activity-log">${rows.map(row => {
       const title = resolveTitle(row);
       return `<li class="activity-row row" data-motion-row="event:${esc(row.id)}">
-      <div class="activity-main"><h2 title="${esc(title.original)}">${esc(title.text)}</h2><p>${meta(row)}</p>${originalTitleHtml(title)}</div>
+      <div class="activity-main"><h2 title="${esc(title.original)}">${esc(title.text)}</h2><p>${meta(row)}</p></div>
       <p class="activity-event ${row.kind === 'failed' ? 'tone-alert' : row.kind === 'waiting' ? 'tone-wait' : ''}">
         ${esc(eventLabels[row.kind] ?? row.kind)}
       </p>
