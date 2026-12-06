@@ -113,6 +113,7 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
 
   function reset() {
     stopMotion();
+    if (document.activeElement === recenter) viewport.focus({ preventScroll: true });
     manual = null;
     save();
     const from = pan;
@@ -186,6 +187,21 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
   viewport.addEventListener('dblclick', e => { if (emptyClicks >= 2 && isEmpty(e.target)) reset(); });
   recenter.addEventListener('click', reset);
 
+  stage.addEventListener('focusin', e => {
+    if (!bounds || !e.target.matches('.node:focus-visible')) return;
+    const board = viewport.getBoundingClientRect();
+    const node = e.target.getBoundingClientRect();
+    const inspectorWidth = viewport.querySelector('.inspector.open')?.offsetWidth ?? 0;
+    const inset = 4;
+    const dx = Math.max(board.left + inset - node.left, Math.min(0, board.right - inspectorWidth - inset - node.right));
+    const dy = Math.max(board.top + inset - node.top, Math.min(0, board.bottom - inset - node.bottom));
+    if (dx || dy) {
+      stopMotion();
+      move(dx, dy);
+      scheduleSave();
+    }
+  });
+
   viewport.addEventListener('wheel', e => {
     if (e.target.closest('.inspector')) return;
     e.preventDefault();
@@ -212,8 +228,16 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
     }
   }, true);
   addEventListener('keydown', e => {
-    if (e.defaultPrevented || drag || !bounds) return;
-    if (Object.hasOwn(arrows, e.key) && document.activeElement === document.body && !e.ctrlKey && !e.altKey && !e.metaKey) {
+    if (e.defaultPrevented || drag || !bounds || e.altKey || e.metaKey) return;
+    const focused = document.activeElement;
+    if (focused !== document.body && focused !== viewport && !stage.contains(focused)) return;
+    if (e.ctrlKey && ['+', '=', '-'].includes(e.key)) {
+      e.preventDefault();
+      stopMotion();
+      const center = { x: windowSize.width / 2, y: windowSize.height / 2 };
+      applyManual(zoomAt(pan, center, pan.zoom * (e.key === '-' ? 1 / 1.2 : 1.2)));
+      scheduleSave();
+    } else if (!e.ctrlKey && Object.hasOwn(arrows, e.key)) {
       e.preventDefault();
       stopMotion();
       move(...arrows[e.key]);

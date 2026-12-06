@@ -64,9 +64,13 @@ function render() {
   $('timeline').innerHTML = timelineHtml(vm);
   state.wasStale = vm.stale;
   if (vm.nodes) {
+    const focused = document.activeElement?.closest('.node')?.dataset.node;
     $('cols').innerHTML = boardHtml(vm);
     $('cols').classList.toggle('enter', state.first && !reduced && !preview.static);
-    for (const node of document.querySelectorAll('.node')) node.classList.toggle('sel', node.dataset.node === state.selected);
+    for (const node of $('cols').querySelectorAll('.node')) {
+      node.classList.toggle('sel', node.dataset.node === state.selected);
+      if (node.dataset.node === focused) node.focus({ preventScroll: true });
+    }
   }
   renderInspector(vm);
   requestAnimationFrame(() => drawEdges(vm));
@@ -78,11 +82,28 @@ function render() {
 function renderInspector(vm = vmNow()) {
   const panel = $('inspector');
   const open = Boolean(state.selected && vm.nodes);
+  const focused = panel.contains(document.activeElement) ? document.activeElement.dataset : null;
+  const scrollTop = panel.dataset.node === state.selected ? panel.querySelector('.scroll')?.scrollTop ?? 0 : 0;
   panel.classList.toggle('open', open);
   panel.inert = !open;
-  if (!open) return;
+  if (!open) {
+    if (focused) {
+      const node = [...$('cols').querySelectorAll('.node')].find(node => node.dataset.node === panel.dataset.node);
+      (node ?? $('viewport')).focus({ preventScroll: true });
+    }
+    delete panel.dataset.node;
+    return;
+  }
+  panel.dataset.node = state.selected;
   panel.innerHTML = inspectorHtml(vm, state.selected, state.error);
+  const scroll = panel.querySelector('.scroll');
+  if (scroll) scroll.scrollTop = scrollTop;
   for (const b of panel.querySelectorAll('[data-action]')) b.disabled = vm.stale;
+  if (focused) {
+    const button = [...panel.querySelectorAll('button:not(:disabled)')].find(({ dataset }) =>
+      dataset.action === focused.action && dataset.id === focused.id && dataset.followUp === focused.followUp);
+    (button ?? panel.querySelector('[data-close]'))?.focus({ preventScroll: true });
+  }
 }
 
 function port(key, side) {
