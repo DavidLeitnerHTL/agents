@@ -3,9 +3,11 @@ import { boardHtml, headerHtml, timelineHtml, inspectorHtml, COLORS } from './re
 import { enablePan } from './pan-view.js';
 import { progressText, usageHtml } from './usage-view.js';
 import { connectionsHtml, historyDaysHtml, historyHtml, needsHtml } from './activity-view.js';
+import { connectTasks } from './tasks-view.js';
 
 const tauri = window.__TAURI__;
 const $ = id => document.getElementById(id);
+const showTasks = connectTasks(tauri ? (command, args) => tauri.core.invoke(command, args) : null);
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const reduced = motion.matches;
 const preview = { static: new URLSearchParams(location.search).has('static') };
@@ -136,6 +138,8 @@ $('cols').addEventListener('keydown', e => {
 });
 $('inspector').addEventListener('click', e => {
   if (e.target.closest('[data-close]')) return select(state.selected);
+  const followUp = e.target.closest('[data-follow-up]');
+  if (followUp) return setView('tasks', followUp.dataset.followUp);
   const b = e.target.closest('[data-action]');
   if (b) runAction(b);
 });
@@ -294,17 +298,21 @@ async function openNeed(id) {
   }
 }
 
-function setView(view) {
-  state.view = ['tokens', 'activity'].includes(view) ? view : 'live';
+function setView(view, workerId) {
+  state.view = ['tokens', 'activity', 'tasks'].includes(view) ? view : 'live';
   const tokens = state.view === 'tokens';
   const activity = state.view === 'activity';
+  const tasks = state.view === 'tasks';
   try { localStorage.setItem('agents.view', state.view); } catch {}
   document.body.classList.toggle('view-tokens', tokens);
   document.body.classList.toggle('view-activity', activity);
+  document.body.classList.toggle('view-tasks', tasks);
   for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === state.view));
   for (const id of ['header', 'live-range', 'board', 'timeline', 'inspector']) $(id).hidden = state.view !== 'live';
   for (const id of ['usage-status', 'usage-range', 'tokens']) $(id).hidden = !tokens;
   for (const id of ['activity-tabs', 'activity']) $(id).hidden = !activity;
+  $('tasks').hidden = !tasks;
+  showTasks(tasks, workerId);
   cancelAnimationFrame(liveFrame);
   if (tokens) {
     if (!state.usage) showUsageStatus(progressText(null, true));
@@ -312,7 +320,7 @@ function setView(view) {
   } else if (activity) {
     renderActivity();
     loadHistory();
-  } else {
+  } else if (!tasks) {
     render();
     if (!reduced && !preview.static) liveFrame = requestAnimationFrame(loop);
   }

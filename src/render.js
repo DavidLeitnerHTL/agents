@@ -120,7 +120,8 @@ export function inspectorHtml(vm, key, error) {
       <div><b class="num${failed ? ' tone-alert' : ''}">${failed}</b><span>failed</span></div></div>`;
     const job = n.job ? `<h3>Now</h3><div class="item"><div class="title">${esc(n.job.title)}</div>
         <div class="meta"><span>${esc([n.job.project, ...n.chips].join('  '))}</span>${timeSpan(n.job, vm.nowMs)}</div>
-        ${buttons(n.job.id, [['focus', 'Open'], ['transcript', 'Transcript'], ['stop', 'Stop']])}</div>` : '';
+        ${buttons(n.job.id, [['focus', 'Open'], ['transcript', 'Transcript'], ['stop', 'Stop']])}
+        ${n.kind === 'cos' ? `<div class="actions"><button type="button" class="btn" data-follow-up="${esc(n.job.id)}">Follow-up</button></div>` : ''}</div>` : '';
     const shown = runs.slice(-8).reverse();
     const more = runs.length - shown.length;
     body = job + `<h3>Today</h3>` + (shown.map(runRow).join('') || '<p class="empty">No finished runs today.</p>') +

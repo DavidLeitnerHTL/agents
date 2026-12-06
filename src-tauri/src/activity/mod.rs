@@ -2,7 +2,7 @@ mod cos;
 #[cfg(windows)]
 mod cos_debug;
 mod history;
-mod orchestra;
+pub(crate) mod orchestra;
 #[cfg(test)]
 mod tests;
 

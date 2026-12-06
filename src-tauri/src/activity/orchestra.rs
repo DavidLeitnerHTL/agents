@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-pub(super) fn orchestra_dir() -> PathBuf {
+pub(crate) fn orchestra_dir() -> PathBuf {
     std::env::var_os("ORCHESTRA_STATE_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| {
@@ -100,7 +100,7 @@ pub(super) fn workers(orchestra: &Path, now: Time) -> Vec<Worker> {
 }
 
 #[cfg(windows)]
-fn process_alive(pid: u32, started: Time) -> bool {
+pub(crate) fn process_alive(pid: u32, started: Time) -> bool {
     use windows_sys::Win32::Foundation::{CloseHandle, FILETIME};
     use windows_sys::Win32::System::Threading::{
         GetExitCodeProcess, GetProcessTimes, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
@@ -131,7 +131,7 @@ fn process_alive(pid: u32, started: Time) -> bool {
 }
 
 #[cfg(not(windows))]
-fn process_alive(_: u32, _: Time) -> bool {
+pub(crate) fn process_alive(_: u32, _: Time) -> bool {
     false
 }
 

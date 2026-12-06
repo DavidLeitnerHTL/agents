@@ -3,6 +3,7 @@
 mod actions;
 mod activity;
 mod snapshot;
+mod tasks;
 mod usage;
 mod watch;
 
@@ -107,9 +108,13 @@ fn main() {
         .manage(store.clone())
         .manage(usage_store.clone())
         .manage(activity_store.clone())
+        .manage(tasks::Store::default())
         .invoke_handler(tauri::generate_handler![
             get_snapshot, action, usage::usage_summary, activity::activity_dashboard,
-            activity::activity_day, activity::activity_open
+            activity::activity_day, activity::activity_open,
+            tasks::task_settings, tasks::task_preset_save, tasks::task_preset_delete,
+            tasks::task_browse, tasks::task_preview, tasks::task_launch, tasks::task_status,
+            tasks::task_follow_up
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

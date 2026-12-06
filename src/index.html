@@ -13,6 +13,7 @@
       <div class="bar-leading">
         <nav class="seg view-switch" aria-label="Agents view">
           <button type="button" data-view="live" aria-pressed="true" aria-controls="board timeline">Live</button>
+          <button type="button" data-view="tasks" aria-pressed="false" aria-controls="tasks">Tasks</button>
           <button type="button" data-view="activity" aria-pressed="false" aria-controls="activity">Needs You</button>
           <button type="button" data-view="tokens" aria-pressed="false" aria-controls="tokens">Tokens</button>
         </nav>
@@ -44,6 +45,85 @@
     </main>
     <section class="timeline" id="timeline" aria-label="Who worked when"></section>
     <aside class="inspector" id="inspector" aria-live="polite" inert></aside>
+    <main class="tasks scroll" id="tasks" aria-label="Tasks" hidden>
+      <div class="tasks-content">
+        <form class="task-composer" id="task-form">
+          <div class="task-heading">
+            <h1>Start a Task</h1>
+            <button type="button" class="btn" id="task-presets-toggle" aria-expanded="false" aria-controls="task-presets">Presets</button>
+          </div>
+          <div class="task-presets" id="task-presets" hidden>
+            <label for="task-preset">Saved preset</label>
+            <div class="task-inline">
+              <select id="task-preset"><option value="">Choose a preset</option></select>
+              <button type="button" class="btn" id="task-preset-new">New preset</button>
+              <button type="button" class="btn" id="task-preset-edit" disabled>Edit</button>
+            </div>
+            <div class="task-fields" id="task-preset-editor" hidden>
+              <label for="task-preset-name">Preset name</label>
+              <input id="task-preset-name" maxlength="80">
+              <label for="task-template">Title template</label>
+              <input id="task-template" maxlength="160" placeholder="{project}: {task}" aria-describedby="task-template-hint">
+              <small id="task-template-hint">Use {project} for the folder name and {task} for the first line.</small>
+              <div class="task-inline">
+                <button type="button" class="btn" id="task-preset-save">Save preset</button>
+                <button type="button" class="btn" id="task-preset-delete">Delete preset</button>
+                <button type="button" class="btn" id="task-preset-cancel">Cancel</button>
+              </div>
+            </div>
+            <p class="task-note" id="task-preset-status" role="status" hidden></p>
+          </div>
+          <label for="task-folder">Project folder</label>
+          <div class="task-inline">
+            <select id="task-folder" required><option value="">Choose a recent folder</option></select>
+            <button type="button" class="btn" id="task-browse">Browse…</button>
+          </div>
+          <div class="task-options">
+            <label>Access
+              <select id="task-mode"><option value="read">Read-only</option><option value="write">Write</option></select>
+            </label>
+            <label>Effort
+              <select id="task-effort"><option value="">Orchestra default</option><option value="low">Low</option>
+                <option value="medium">Medium</option><option value="high">High</option><option value="xhigh">Extra high</option></select>
+            </label>
+          </div>
+          <label for="task-prompt">Task</label>
+          <textarea id="task-prompt" rows="5" maxlength="48000" placeholder="Describe what the worker should do…" required></textarea>
+          <section class="task-route" aria-label="Route preview">
+            <div class="task-heading">
+              <h2>Planned route</h2>
+              <button type="button" class="btn" id="task-preview-refresh">Refresh</button>
+            </div>
+            <p id="task-route" role="status">Checking Orchestra…</p>
+            <p id="task-fallback" class="task-note"></p>
+          </section>
+          <div class="task-inline task-launch">
+            <button type="submit" class="btn task-primary" id="task-start" disabled>Start task</button>
+            <p class="task-note" id="task-start-status" role="status"></p>
+          </div>
+        </form>
+        <aside class="task-sidebar" aria-label="Task activity">
+          <section aria-labelledby="task-follow-heading">
+            <h2 id="task-follow-heading">Follow-up</h2>
+            <p class="task-note" id="task-no-worker">No running CoS workers.</p>
+            <form class="task-fields" id="task-follow-form" hidden>
+              <label for="task-worker">CoS worker</label>
+              <select id="task-worker" required></select>
+              <label for="task-correction">Correction</label>
+              <textarea id="task-correction" rows="3" maxlength="8000" required></textarea>
+              <button type="submit" class="btn" id="task-send">Queue follow-up</button>
+            </form>
+            <p class="task-note" id="task-follow-status" role="status" hidden></p>
+            <ul class="task-rows" id="task-deliveries" aria-label="Follow-up delivery" aria-live="polite"></ul>
+          </section>
+          <section aria-labelledby="task-runs-heading">
+            <h2 id="task-runs-heading">Started here</h2>
+            <p class="task-note" id="task-no-runs">No tasks started yet.</p>
+            <ul class="task-rows" id="task-runs" aria-label="Task routes" aria-live="polite"></ul>
+          </section>
+        </aside>
+      </div>
+    </main>
     <main class="usage scroll" id="tokens" aria-label="Tokens" hidden></main>
     <main class="activity scroll" id="activity" aria-label="Needs You" hidden>
       <div class="activity-content">
