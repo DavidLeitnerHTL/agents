@@ -11,29 +11,21 @@ pub(crate) struct LogCursor {
     stamp: Option<(u64, Option<SystemTime>, Option<SystemTime>)>,
 }
 
-pub(crate) struct LogUpdate {
-    pub reset: bool,
-    pub rows: Vec<(u64, Value)>,
-}
-
 impl LogCursor {
-    pub fn read(&mut self, path: &Path) -> io::Result<Option<LogUpdate>> {
+    pub fn read(&mut self, path: &Path, mut row: impl FnMut(u64, Value)) -> io::Result<bool> {
         let mut file = match File::open(path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let reset = self.stamp.is_some();
                 *self = Self::default();
-                return Ok(reset.then(|| LogUpdate {
-                    reset,
-                    rows: Vec::new(),
-                }));
+                return Ok(reset);
             }
             Err(error) => return Err(error),
         };
         let meta = file.metadata()?;
         let stamp = (meta.len(), meta.modified().ok(), meta.created().ok());
         if self.stamp == Some(stamp) {
-            return Ok(None);
+            return Ok(false);
         }
         let reset = meta.len() < self.offset
             || self
@@ -43,7 +35,6 @@ impl LogCursor {
         let mut offset = if reset { 0 } else { self.offset };
         file.seek(SeekFrom::Start(offset))?;
         let mut reader = BufReader::new((&mut file).take(meta.len() - offset));
-        let mut rows = Vec::new();
         let mut line = Vec::new();
         loop {
             line.clear();
@@ -57,14 +48,14 @@ impl LogCursor {
                 &line
             };
             if let Ok(value) = serde_json::from_slice(bytes) {
-                rows.push((offset, value));
+                row(offset, value);
             }
             offset += count as u64;
         }
         self.anchor = anchor(&mut file, offset)?;
         self.offset = offset;
         self.stamp = Some(stamp);
-        Ok(Some(LogUpdate { reset, rows }))
+        Ok(reset)
     }
 }
 

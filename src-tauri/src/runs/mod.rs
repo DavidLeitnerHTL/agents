@@ -29,6 +29,7 @@ struct Receipt {
     ended_at: DateTime<Utc>,
     duration_sec: Option<f64>,
     exit: i64,
+    #[serde(skip_serializing_if = "Option::is_none")]
     summary: Option<String>,
 }
 
@@ -115,6 +116,7 @@ fn merge(mut log: Vec<Receipt>, done: impl IntoIterator<Item = Receipt>) -> Vec<
     drop(groups);
     for (index, worker) in paired {
         let row = &mut log[index];
+        row.id = worker.id;
         row.folder = worker.folder;
         row.summary = worker.summary;
         row.model = row.model.take().or(worker.model);
@@ -159,17 +161,19 @@ impl Index {
 
     fn refresh(&mut self, source: &Path, archive: Option<&Path>) -> io::Result<()> {
         let mut changed = false;
-        let update = self.cursor.read(&source.join("log.jsonl"));
-        if let Ok(Some(update)) = &update {
-            if update.reset {
+        let mut incoming = Vec::new();
+        let update = self.cursor.read(&source.join("log.jsonl"), |offset, row| {
+            if let Some(ts) = row["ts"].as_str() {
+                incoming.extend(Receipt::parse(&row, format!("log:{offset}:{ts}"), false));
+            }
+        });
+        if let Ok(reset) = update {
+            if reset {
                 self.log.clear();
                 changed = true;
             }
-            self.log
-                .extend(update.rows.iter().filter_map(|(offset, row)| {
-                    Receipt::parse(row, format!("log:{offset}:{}", row["ts"].as_str()?), false)
-                }));
-            changed |= !update.rows.is_empty();
+            changed |= !incoming.is_empty();
+            self.log.extend(incoming);
         }
         let done_error = match fs::read_dir(source.join("workers/done")) {
             Ok(entries) => {
@@ -275,6 +279,19 @@ struct Routing {
     groups: Vec<RoutingGroup>,
 }
 
+fn receipt_page<'a>(rows: impl Iterator<Item = &'a Receipt>, limit: usize) -> (Vec<Receipt>, bool) {
+    let mut rows = rows.take(limit.saturating_add(1));
+    let page = rows
+        .by_ref()
+        .take(limit)
+        .map(|row| Receipt {
+            summary: None,
+            ..row.clone()
+        })
+        .collect();
+    (page, rows.next().is_some())
+}
+
 fn routing<'a>(rows: impl Iterator<Item = &'a Receipt>) -> Routing {
     let mut stats = Routing::default();
     let mut groups = BTreeMap::<_, (usize, Vec<f64>)>::new();
@@ -303,8 +320,10 @@ fn routing<'a>(rows: impl Iterator<Item = &'a Receipt>) -> Routing {
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 pub(crate) struct RunList {
     rows: Vec<Receipt>,
+    has_more: bool,
     days: BTreeSet<NaiveDate>,
     projects: BTreeSet<String>,
     routing: Routing,
@@ -316,6 +335,7 @@ pub(crate) async fn run_history(
     day: Option<NaiveDate>,
     project: Option<String>,
     range: Option<String>,
+    limit: Option<usize>,
     store: tauri::State<'_, Arc<Store>>,
 ) -> Result<RunList, String> {
     let (source, status) = {
@@ -343,16 +363,19 @@ pub(crate) async fn run_history(
         } else {
             Routing::default()
         };
-        Ok(RunList {
-            rows: if range.is_some() {
-                Vec::new()
-            } else {
+        let (rows, has_more) = if range.is_some() {
+            (Vec::new(), false)
+        } else {
+            receipt_page(
                 selected
                     .clone()
-                    .filter(|row| day.is_none_or(|day| row.day() == day))
-                    .cloned()
-                    .collect()
-            },
+                    .filter(|row| day.is_none_or(|day| row.day() == day)),
+                limit.unwrap_or(50).max(1),
+            )
+        };
+        Ok(RunList {
+            rows,
+            has_more,
             days: selected.map(Receipt::day).collect(),
             projects: source
                 .iter()

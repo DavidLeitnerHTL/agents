@@ -90,13 +90,13 @@ export function connectRuns(invoke) {
   const day = $('run-day');
   const range = $('routing-range');
   let visible = false, routing = false, request = 0;
-  let selected, reviewData, rows = [], limit = 50, listScroll = 0;
+  let selected, reviewData, rows = [], hasMore = false, limit = 50, listScroll = 0;
 
   function renderRows() {
     $('run-receipts').innerHTML = rows.length
-      ? `<ul class="run-receipts">${rows.slice(0, limit).map(receiptHtml).join('')}</ul>`
+      ? `<ul class="run-receipts">${rows.map(receiptHtml).join('')}</ul>`
       : '<p class="activity-empty">No runs match these filters.</p>';
-    $('run-more').hidden = rows.length <= limit;
+    $('run-more').hidden = !hasMore;
   }
 
   async function load() {
@@ -108,7 +108,8 @@ export function connectRuns(invoke) {
     const ticket = ++request;
     try {
       const data = await invoke('run_history', {
-        project: project.value || null, day: routing ? null : day.value || null, range: routing ? range.value : null,
+        project: project.value || null, day: routing ? null : day.value || null,
+        range: routing ? range.value : null, limit,
       });
       if (ticket !== request || !visible || selected) return;
       const oldProject = project.value;
@@ -122,8 +123,10 @@ export function connectRuns(invoke) {
       $('run-status').textContent = data.status ?? '';
       if (routing) $('routing-results').innerHTML = routingHtml(data.routing);
       else {
-        const focus = document.activeElement?.dataset.review;
+        const active = document.activeElement;
+        const focus = active === $('run-more') ? data.rows[rows.length]?.id : active?.dataset.review;
         rows = data.rows;
+        hasMore = data.hasMore;
         renderRows();
         if (focus) reviewButton(focus)?.focus({ preventScroll: true });
       }
@@ -147,7 +150,7 @@ export function connectRuns(invoke) {
     $('routing-range-filter').hidden = !routing;
     $('routing-results').hidden = !routing;
     $('run-receipts').hidden = routing;
-    $('run-more').hidden = routing || rows.length <= limit;
+    $('run-more').hidden = routing || !hasMore;
     tabs.forEach(button => button.setAttribute('aria-pressed', String((button.dataset.runs === 'routing') === routing)));
     if (resetScroll) $('runs').scrollTop = 0;
     else {
@@ -198,10 +201,8 @@ export function connectRuns(invoke) {
     details.append(patch);
   }, true);
   $('run-more').addEventListener('click', () => {
-    const next = limit;
     limit += 50;
-    renderRows();
-    reviewButton(rows[next]?.id)?.focus({ preventScroll: true });
+    load();
   });
   for (const select of [project, day, range]) select.addEventListener('change', () => {
     limit = 50;

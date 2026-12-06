@@ -449,11 +449,7 @@ pub(super) struct LogCursor(crate::orchestra_log::LogCursor);
 
 impl LogCursor {
     pub(super) fn read(&mut self, path: &Path, history: &mut History) -> io::Result<()> {
-        if let Some(update) = self.0.read(path)? {
-            for (_, value) in update.rows {
-                history.log(&value);
-            }
-        }
+        self.0.read(path, |_, value| history.log(&value))?;
         Ok(())
     }
 }

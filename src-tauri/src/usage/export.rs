@@ -222,18 +222,37 @@ pub(crate) async fn usage_export(
 fn export_path(path: &Path) -> Result<PathBuf, String> {
     let paths = super::Paths::local().map_err(|error| error.to_string())?;
     let orchestra = crate::activity::orchestra::orchestra_dir();
-    let default_orchestra = paths.home.join(".claude/orchestra");
+    let default_accounts = paths.home.join(".claude/orchestra/codex-accounts.json");
+    let accounts = std::env::var_os("ORCHESTRA_CODEX_ACCOUNTS")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| orchestra.join("codex-accounts.json"));
+    let local = paths
+        .ledger
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("The local app data folder is unavailable.")?;
     let mut roots = vec![
         paths.home.join(".claude"),
         paths.home.join(".codex"),
         paths.roaming.join("chat-on-steroids"),
         paths.roaming.join("chat-on-steroids-b"),
-        paths.ledger.join("../../V-Notch"),
+        local.join("V-Notch"),
         paths.ledger,
-        orchestra.clone(),
+        orchestra,
     ];
-    for folder in [&orchestra, &default_orchestra] {
-        if let Ok(bytes) = fs::read(folder.join("codex-accounts.json")) {
+    roots.extend(
+        [
+            "ORCHESTRA_CODEX_HOME",
+            "ORCHESTRA_CODEX_SESSIONS",
+            "ORCHESTRA_COS_DIR",
+        ]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .filter(|path| !path.is_empty())
+        .map(PathBuf::from),
+    );
+    for file in [&accounts, &default_accounts] {
+        if let Ok(bytes) = fs::read(file) {
             let bytes = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
             if let Ok(rows) = serde_json::from_slice::<Vec<serde_json::Value>>(bytes) {
                 roots.extend(
@@ -249,20 +268,38 @@ fn export_path(path: &Path) -> Result<PathBuf, String> {
             }
         }
     }
+    destination(path, roots, [accounts, crate::snapshot::default_path()])
+}
+
+pub(super) fn destination(
+    path: &Path,
+    protected_dirs: impl IntoIterator<Item = PathBuf>,
+    protected_files: impl IntoIterator<Item = PathBuf>,
+) -> Result<PathBuf, String> {
+    let name = path
+        .file_name()
+        .ok_or("The destination filename is unavailable.")?;
+    if name.to_string_lossy().contains(':') {
+        return Err("Choose a regular file for the export.".into());
+    }
     let parent = fs::canonicalize(
         path.parent()
             .ok_or("The destination folder is unavailable.")?,
     )
     .map_err(|error| error.to_string())?;
-    if roots
-        .iter()
+    let target = parent.join(name);
+    if protected_dirs
+        .into_iter()
         .filter_map(|root| fs::canonicalize(root).ok())
         .any(|root| parent.starts_with(root))
+        || fs::canonicalize(&target).ok().is_some_and(|target| {
+            protected_files
+                .into_iter()
+                .filter_map(|file| fs::canonicalize(file).ok())
+                .any(|file| target == file)
+        })
     {
         return Err("Choose a destination outside the local data folders.".into());
     }
-    Ok(parent.join(
-        path.file_name()
-            .ok_or("The destination filename is unavailable.")?,
-    ))
+    Ok(target)
 }

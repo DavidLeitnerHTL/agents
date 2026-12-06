@@ -2,6 +2,21 @@ use super::*;
 use ledger::Bucket;
 
 #[test]
+fn export_destinations_protect_source_folders_and_individual_files() {
+    let root = tempfile::tempdir().unwrap();
+    let source = root.path().join("source");
+    std::fs::create_dir(&source).unwrap();
+    let snapshot = root.path().join("snapshot.json");
+    std::fs::write(&snapshot, "{}").unwrap();
+    let destination =
+        |path: &std::path::Path| export::destination(path, [source.clone()], [snapshot.clone()]);
+    assert!(destination(&source.join("report.json")).is_err());
+    assert!(destination(&snapshot).is_err());
+    assert!(destination(&root.path().join("report.json")).is_ok());
+    assert!(destination(&root.path().join("report.json:other.json")).is_err());
+}
+
+#[test]
 fn exports_aggregate_rows_with_coverage_and_estimate_status() {
     let today = NaiveDate::from_ymd_opt(2026, 1, 3).unwrap();
     let first = today - Days::new(1);

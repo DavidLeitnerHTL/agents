@@ -28,7 +28,7 @@ fn merges_the_matching_finish_once_and_keeps_distinct_runs() {
         [Receipt::parse(&finished(), "chat-example".into(), true).unwrap()],
     );
     assert_eq!(rows.len(), 2);
-    let merged = rows.iter().find(|row| row.id == "log1").unwrap();
+    let merged = rows.iter().find(|row| row.id == "chat-example").unwrap();
     assert_eq!(merged.summary.as_deref(), Some("Reviewed the docs."));
     assert_eq!(merged.folder.as_deref(), Some("/workspace/Example"));
     assert_eq!(merged.fallback_from.as_deref(), Some("codex"));
@@ -57,13 +57,28 @@ fn preserves_finished_worker_details_after_orchestra_prunes_them() {
     index.refresh(&source, Some(&archive)).unwrap();
     assert_eq!(index.rows.len(), 1);
     assert!(index.log.is_empty());
+    let receipt_id = index.rows[0].id.clone();
     writeln!(fs::OpenOptions::new().append(true).open(log_file).unwrap()).unwrap();
     fs::remove_file(worker).unwrap();
     let mut index = Index::load(Some(&archive));
     index.refresh(&source, Some(&archive)).unwrap();
     assert_eq!(index.rows.len(), 1);
+    assert_eq!(index.rows[0].id, receipt_id);
     assert_eq!(index.rows[0].summary.as_deref(), Some("Reviewed the docs."));
     assert_eq!(index.rows[0].duration_sec, Some(40.0));
+}
+
+#[test]
+fn receipt_list_returns_only_the_requested_rows_without_worker_summaries() {
+    let worker = Receipt::parse(&finished(), "done:example".into(), true).unwrap();
+    let rows = vec![worker; 3];
+    let (page, more) = receipt_page(rows.iter(), 2);
+    assert_eq!(page.len(), 2);
+    assert!(more);
+    assert!(page.iter().all(|row| row.summary.is_none()));
+    let (page, more) = receipt_page(rows.iter(), 3);
+    assert_eq!(page.len(), 3);
+    assert!(!more);
 }
 
 #[test]
@@ -112,6 +127,7 @@ fn review_reads_staged_unstaged_and_new_files_without_touching_the_index() {
     )
     .unwrap();
     fs::write(project.join("new.txt"), "A new file\n").unwrap();
+    fs::write(project.join("-"), "A file named with a dash\n").unwrap();
     git(&["config", "filter.example.clean", "false"]);
     git(&["config", "filter.example.required", "true"]);
     fs::write(
@@ -124,12 +140,14 @@ fn review_reads_staged_unstaged_and_new_files_without_touching_the_index() {
     let modified = fs::metadata(&index).unwrap().modified().unwrap();
     let diff = diff::read(project).unwrap();
     assert!(!diff.truncated);
-    assert_eq!(diff.files.len(), 3);
+    assert_eq!(diff.files.len(), 4);
     assert_eq!(diff.files[0].name, "notes and spaces.txt");
     assert!(diff.files[0].patch.contains("+First line"));
     assert!(diff.files[1].patch.contains("+Second line"));
-    assert_eq!(diff.files[2].name, "new.txt");
-    assert!(diff.files[2].patch.contains("+A new file"));
+    assert_eq!(diff.files[2].name, "-");
+    assert!(diff.files[2].patch.contains("+A file named with a dash"));
+    assert_eq!(diff.files[3].name, "new.txt");
+    assert!(diff.files[3].patch.contains("+A new file"));
     assert_eq!(fs::read(&index).unwrap(), before);
     assert_eq!(fs::metadata(index).unwrap().modified().unwrap(), modified);
 }
