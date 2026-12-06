@@ -19,7 +19,7 @@ use tauri::{AppHandle, Emitter};
 pub(crate) struct Receipt {
     pub(crate) id: String,
     pub(crate) title: String,
-    project: String,
+    pub(crate) project: String,
     pub(crate) folder: Option<String>,
     pub(crate) provider: String,
     pub(crate) account: Option<String>,
@@ -27,8 +27,8 @@ pub(crate) struct Receipt {
     switched_from: Vec<String>,
     fallback_from: Option<String>,
     pub(crate) ended_at: DateTime<Utc>,
-    duration_sec: Option<f64>,
-    exit: i64,
+    pub(crate) duration_sec: Option<f64>,
+    pub(crate) exit: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     summary: Option<String>,
 }

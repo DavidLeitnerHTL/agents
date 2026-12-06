@@ -1,5 +1,6 @@
 import { viewModel, timeLabel, shiftTimes } from './model.js';
-import { boardHtml, headerHtml, timelineHtml, inspectorHtml, COLORS } from './render.js';
+import { workerKey } from './live.js';
+import { accountsHtml, boardHtml, headerHtml, timelineHtml, inspectorHtml } from './render.js';
 import { enablePan } from './pan-view.js';
 import { progressText, usageHtml } from './usage-view.js';
 import { connectionsHtml, historyDaysHtml, historyHtml, needsHtml } from './activity-view.js';
@@ -16,8 +17,8 @@ const showTasks = connectTasks(tauri ? (command, args) => tauri.core.invoke(comm
 const runs = connectRuns(tauri ? (command, args) => tauri.core.invoke(command, args) : null);
 const showAccounts = connectAccounts(tauri ? (command, args) => tauri.core.invoke(command, args) : null);
 const projects = connectProjects(tauri ? (command, args) => tauri.core.invoke(command, args) : null, {
-  live(node) {
-    state.selected = node;
+  live(node, id) {
+    state.selected = node === 'worker' ? workerKey(id) : node;
     state.error = null;
     setView('live');
   },
@@ -33,11 +34,11 @@ const preview = { static: new URLSearchParams(location.search).has('static') };
 document.body.classList.toggle('static', preview.static);
 const panView = enablePan($('viewport'), $('stage'), $('recenter'), () => !motionAllowed());
 const state = {
-  snapshot: null, range: 'hour', selected: null, error: null, wasStale: null,
+  snapshot: null, orchestra: null, range: 'hour', expanded: false, selected: null, error: null, wasStale: null,
   view: 'live', usageRange: '30d', usage: null,
   activity: null, activitySection: 'now', activityDay: null, activityEvents: null, activityDayError: false,
 };
-let boardKey, graph, inspectorKey, edgeMarkup, currentHeader, edgeFrame, hovered;
+let boardKey, inspectorKey, currentHeader, currentAccounts, currentTimeline;
 let usageRequest = 0;
 let exportingUsage = false;
 let activityRequest = 0;
@@ -54,7 +55,9 @@ let needExpiry = Infinity;
 let activityMarkup;
 const currentNeeds = () => visibleNeeds(state.activity?.needs ?? [], dismissedNeeds, Date.now());
 
-const vmNow = () => viewModel(state.snapshot, Date.now(), state.range);
+const vmNow = () => viewModel(state.snapshot, Date.now(), state.range, state.orchestra ?? undefined);
+const liveNode = key => [...$('cols').querySelectorAll('[data-node]:not(.motion-exit)')]
+  .find(node => node.dataset.node === key);
 
 function render() {
   if (state.view !== 'live') return;
@@ -63,20 +66,40 @@ function render() {
   $('stale').hidden = !vm.stale;
   const header = headerHtml(vm);
   if (header !== currentHeader) replaceContent($('header'), currentHeader = header);
-  $('timeline').innerHTML = timelineHtml(vm);
+  renderTimeline(vm);
+  const strip = $('live-accounts');
+  const accounts = accountsHtml(vm);
+  if (accounts !== currentAccounts) {
+    const focused = strip.contains(document.activeElement) && document.activeElement.dataset.liveAccount;
+    strip.innerHTML = currentAccounts = accounts;
+    strip.hidden = !accounts;
+    if (focused) [...strip.children].find(chip => chip.dataset.liveAccount === focused)?.focus({ preventScroll: true });
+  }
   state.wasStale = vm.stale;
-  const nextBoard = JSON.stringify(vm.nodes, (key, value) => key === 'runs' ? undefined : value);
+  const nextBoard = JSON.stringify(vm.nodes);
   if (vm.nodes && nextBoard !== boardKey) {
     boardKey = nextBoard;
-    graph = vm;
     const focused = document.activeElement?.closest('.node')?.dataset.node;
     replaceContent($('cols'), boardHtml(vm));
-    hovered = $('cols').querySelector('.node:hover')?.dataset.node;
-    if (focused) $('cols').querySelector(`.node[data-node="${focused}"]`)?.focus({ preventScroll: true });
-    scheduleEdges();
+    if (focused) (liveNode(focused) ?? $('viewport')).focus({ preventScroll: true });
   }
-  highlightGraph();
+  syncSelection(vm);
   renderInspector(vm);
+}
+
+function renderTimeline(vm) {
+  const timeline = $('timeline');
+  const markup = timelineHtml(vm, state.expanded);
+  if (markup === currentTimeline) return;
+  const rows = $('timeline-rows');
+  const focused = document.activeElement;
+  const scrollTop = rows?.scrollTop ?? 0;
+  timeline.innerHTML = currentTimeline = markup;
+  $('timeline-rows').scrollTop = scrollTop;
+  if (focused === rows) ($('timeline-rows').tabIndex === 0 ? $('timeline-rows') : $('live-range').querySelector('[aria-pressed="true"]')).focus({ preventScroll: true });
+  if (focused?.matches('[data-timeline-fold]')) {
+    (timeline.querySelector('[data-timeline-fold]') ?? $('live-range').querySelector('[aria-pressed="true"]')).focus({ preventScroll: true });
+  }
 }
 
 function renderInspector(vm = vmNow()) {
@@ -86,7 +109,7 @@ function renderInspector(vm = vmNow()) {
     panel.classList.remove('open');
     panel.inert = true;
     if (focused) {
-      const node = [...$('cols').querySelectorAll('.node')].find(node => node.dataset.node === panel.dataset.node);
+      const node = liveNode(panel.dataset.node);
       (node ?? $('viewport')).focus({ preventScroll: true });
     }
     delete panel.dataset.node;
@@ -120,55 +143,14 @@ function updateActionButtons(panel, stale) {
   }
 }
 
-function port(key, side) {
-  const node = document.querySelector(`.node[data-node="${key}"]`);
-  // SVG coordinates stay in the board's layout space at every zoom.
-  return [node.offsetLeft + (side === 'r' ? node.offsetWidth : 0), node.offsetTop + node.offsetHeight / 2];
-}
-
-function drawEdges() {
-  if (state.view !== 'live' || !graph) return;
-  const { edges, nodes } = graph;
-  const svg = $('edges');
-  const paths = edges.map(e => {
-    const [x1, y1] = port(e.from, 'r'), [x2, y2] = port(e.to, 'l');
-    const dx = Math.max(40, (x2 - x1) * .5);
-    const color = COLORS[nodes[e.to].kind];
-    const path = `d="M${x1} ${y1} C${x1 + dx} ${y1} ${x2 - dx} ${y2} ${x2} ${y2}" fill="none"${e.fallback ? ' stroke-dasharray="4 5"' : ''}`;
-    return `<g data-from="${e.from}" data-to="${e.to}">
-      <path ${path} stroke="${e.live ? color : '#3a3f46'}" stroke-opacity="${e.live ? .6 : 1}" stroke-width="1.4"/>
-      <path class="edge-highlight" ${path} stroke="${color}" stroke-width="2"/>
-    </g>`;
-  });
-  const markup = paths.join('');
-  if (markup === edgeMarkup) return;
-  svg.innerHTML = edgeMarkup = markup;
-  highlightGraph();
-}
-
-function scheduleEdges() {
-  if (edgeFrame !== undefined || state.view !== 'live') return;
-  edgeFrame = requestAnimationFrame(() => {
-    edgeFrame = undefined;
-    drawEdges();
-  });
-}
-
-function highlightGraph() {
-  const focused = $('cols').querySelector('.node:focus-visible')?.dataset.node;
-  const key = state.wasStale ? null : hovered ?? focused ?? state.selected;
-  const connected = new Set();
-  for (const edge of $('edges').children) {
-    const { from, to } = edge.dataset;
-    const related = key === from || key === to;
-    edge.classList.toggle('is-related', related);
-    edge.classList.toggle('is-muted', Boolean(key && !related));
-    if (related) connected.add(key === from ? to : from);
+function syncSelection(vm) {
+  if (vm.nodes && state.selected && !Object.hasOwn(vm.nodes, state.selected)) {
+    state.selected = null;
+    state.error = null;
   }
-  for (const node of $('cols').querySelectorAll('.node')) {
+  for (const node of $('cols').querySelectorAll('[data-node]:not(.motion-exit)')) {
     const selected = node.dataset.node === state.selected;
     node.classList.toggle('sel', selected);
-    node.classList.toggle('is-related', connected.has(node.dataset.node));
     if (node.getAttribute('aria-pressed') !== String(selected)) node.setAttribute('aria-pressed', selected);
   }
 }
@@ -179,7 +161,8 @@ function tick() {
   const now = Date.now();
   if (state.snapshot && (now - Date.parse(state.snapshot.updatedAt) > 45_000) !== state.wasStale) return render();
   for (const el of document.querySelectorAll('#cols [data-time], #inspector.open [data-time]')) {
-    const t = timeLabel({ state: el.dataset.state, startedAt: el.dataset.start, lastToolAt: el.dataset.last || null }, now);
+    const t = timeLabel({ state: el.dataset.state, startedAt: el.dataset.start, lastToolAt: el.dataset.last || null },
+      now, el.hasAttribute('data-elapsed'));
     if (el.textContent !== t.text) {
       updateTimer(el, t.text, !state.wasStale && /^\d/.test(t.text));
       el.className = `time tone-${t.tone}`;
@@ -192,8 +175,9 @@ function select(key, pointer = false) {
   state.error = null;
   const panel = $('inspector');
   panel.classList.toggle('animate-inspector', pointer);
-  highlightGraph();
-  renderInspector();
+  const vm = vmNow();
+  syncSelection(vm);
+  renderInspector(vm);
   if (state.selected && !pointer) panel.querySelector('[data-close]')?.focus({ preventScroll: true });
 }
 
@@ -227,16 +211,16 @@ $('cols').addEventListener('keydown', e => {
     if (!e.repeat) select(n.dataset.node);
   }
 });
-for (const type of ['pointerover', 'pointerout']) $('cols').addEventListener(type, event => {
-  if (event.pointerType === 'touch') return;
-  const target = type === 'pointerover' ? event.target : event.relatedTarget;
-  const key = target?.closest?.('.node')?.dataset.node;
-  if (key === hovered) return;
-  hovered = key;
-  highlightGraph();
+$('live-accounts').addEventListener('click', event => {
+  if (!event.target.closest('[data-live-account]')) return;
+  setView('accounts', undefined, event.detail > 0);
+  viewButtons.find(button => button.dataset.view === 'accounts')?.focus({ preventScroll: true });
 });
-$('cols').addEventListener('focusin', highlightGraph);
-$('cols').addEventListener('focusout', () => queueMicrotask(highlightGraph));
+$('timeline').addEventListener('click', event => {
+  if (!event.target.closest('[data-timeline-fold]')) return;
+  state.expanded = !state.expanded;
+  renderTimeline(vmNow());
+});
 $('inspector').addEventListener('click', e => {
   if (e.target.closest('[data-close]')) return select(state.selected, e.detail > 0);
   const followUp = e.target.closest('[data-follow-up]');
@@ -247,10 +231,10 @@ $('inspector').addEventListener('click', e => {
 addEventListener('keydown', e => { if (e.key === 'Escape' && state.view === 'live' && state.selected) select(state.selected); });
 for (const b of $('live-range').querySelectorAll('button')) b.addEventListener('click', () => {
   state.range = b.dataset.range;
+  state.expanded = false;
   for (const x of $('live-range').querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
   render();
 });
-new ResizeObserver(scheduleEdges).observe($('cols'));
 
 function showUsageStatus(text, error = '') {
   const status = $('usage-status');
@@ -474,7 +458,6 @@ function setView(view, workerId, pointer = false) {
   const accounts = state.view === 'accounts';
   const live = state.view === 'live';
   if (!live) {
-    hovered = undefined;
     panView.setActive(false);
   }
   try { localStorage.setItem('agents.view', state.view); } catch {}
@@ -554,8 +537,15 @@ for (const b of $('usage-range').querySelectorAll('button')) b.addEventListener(
 
 async function start() {
   if (tauri) {
-    state.snapshot = await tauri.core.invoke('get_snapshot');
-    await tauri.event.listen('snapshot', event => { state.snapshot = event.payload; render(); });
+    const updateLive = ({ snapshot, orchestra }) => {
+      state.snapshot = snapshot;
+      state.orchestra = orchestra;
+      render();
+    };
+    let receivedLive = false;
+    await tauri.event.listen('live-feed', event => { receivedLive = true; updateLive(event.payload); });
+    const initialLive = await tauri.core.invoke('get_live');
+    if (!receivedLive) updateLive(initialLive);
     await tauri.event.listen('usage-scan-progress', event => {
       if (state.view === 'tokens') showUsageStatus(progressText(event.payload, !state.usage?.lastScan));
     });

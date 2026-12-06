@@ -8,20 +8,20 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
-pub(super) fn json(path: &Path) -> Option<Value> {
+pub(crate) fn json(path: &Path) -> Option<Value> {
     let bytes = fs::read(path).ok()?;
     parse(&bytes)
 }
 
-pub(super) fn parse(bytes: &[u8]) -> Option<Value> {
+pub(crate) fn parse(bytes: &[u8]) -> Option<Value> {
     serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)).ok()
 }
 
-pub(super) fn string<'a>(row: &'a Value, key: &str) -> &'a str {
+pub(crate) fn string<'a>(row: &'a Value, key: &str) -> &'a str {
     row[key].as_str().unwrap_or_default()
 }
 
-pub(super) fn time(row: &Value) -> i64 {
+pub(crate) fn time(row: &Value) -> i64 {
     row.as_i64()
         .or_else(|| {
             DateTime::parse_from_rfc3339(row.as_str()?)
@@ -102,7 +102,7 @@ impl Job {
     }
 }
 
-pub(super) fn codex_homes(home: &Path, orchestra: &Path) -> Vec<(String, PathBuf)> {
+pub(crate) fn codex_homes(home: &Path, orchestra: &Path) -> Vec<(String, PathBuf)> {
     let file = std::env::var_os("ORCHESTRA_CODEX_ACCOUNTS")
         .map(PathBuf::from)
         .unwrap_or_else(|| orchestra.join("codex-accounts.json"));
@@ -132,7 +132,7 @@ pub(super) fn codex_homes(home: &Path, orchestra: &Path) -> Vec<(String, PathBuf
     homes
 }
 
-pub(super) fn workers(root: &Path, active: bool) -> Vec<Value> {
+pub(crate) fn workers(root: &Path, active: bool) -> Vec<Value> {
     let dir = root.join(if active { "workers" } else { "workers/done" });
     let mut output = Vec::new();
     walk(&dir, false, &mut |path| {
@@ -179,7 +179,7 @@ pub(super) fn cos_session(
     session
 }
 
-pub(super) fn safe_session_id(id: &str) -> bool {
+pub(crate) fn safe_session_id(id: &str) -> bool {
     (8..=64).contains(&id.len())
         && id
             .as_bytes()
@@ -399,7 +399,7 @@ impl Catalog {
     }
 }
 
-pub(super) fn home() -> PathBuf {
+pub(crate) fn home() -> PathBuf {
     std::env::var_os("USERPROFILE")
         .map(PathBuf::from)
         .unwrap_or_default()

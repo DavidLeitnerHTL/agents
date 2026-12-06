@@ -224,7 +224,7 @@ pub(super) fn load(
                 row.provider = Some(provider);
                 row.account = account.into();
                 row.status = "Running";
-                row.live = Some(node);
+                row.live = Some("worker");
                 active.push(row);
             }
         }

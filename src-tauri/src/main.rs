@@ -4,6 +4,7 @@ mod accounts;
 mod accounts_pi;
 mod actions;
 mod activity;
+mod live;
 mod orchestra_log;
 mod picker;
 mod projects;
@@ -16,7 +17,7 @@ mod watch;
 use serde_json::Value;
 use std::sync::mpsc;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, Emitter, Manager, WindowEvent};
@@ -27,9 +28,8 @@ const WINDOW_STATE: StateFlags =
     StateFlags::POSITION.union(StateFlags::SIZE).union(StateFlags::MAXIMIZED);
 
 #[tauri::command]
-fn get_snapshot(store: tauri::State<'_, SharedStore>) -> Option<Value> {
-    store.refresh();
-    store.last_good().map(snapshot::for_window)
+fn get_live(store: tauri::State<'_, Arc<live::Store>>) -> live::Feed {
+    store.0.lock().unwrap().clone()
 }
 
 #[tauri::command]
@@ -61,7 +61,10 @@ fn toggle_main(app: &AppHandle) {
 }
 
 /// Re-reads the snapshot shortly after the folder changes, and every 5 s as a backstop.
-fn watch_snapshot(app: AppHandle, store: SharedStore, activity: mpsc::Sender<Value>) {
+fn watch_snapshot(
+    app: AppHandle, store: SharedStore, activity: mpsc::Sender<Value>,
+    live: Arc<live::Store>, runs: Arc<runs::Store>,
+) {
     let (tx, rx) = mpsc::channel::<()>();
     let path = snapshot::default_path();
     let watcher = path.parent().filter(|dir| dir.is_dir()).and_then(|dir| {
@@ -79,15 +82,30 @@ fn watch_snapshot(app: AppHandle, store: SharedStore, activity: mpsc::Sender<Val
     });
     std::thread::spawn(move || {
         let _keep_alive = watcher;
+        let mut reader = live::Reader::default();
+        let mut feed = live::Feed::default();
+        let mut last_scan = None::<Instant>;
         loop {
-            if rx.recv_timeout(Duration::from_secs(5)).is_ok() {
-                std::thread::sleep(Duration::from_millis(150));
-                while rx.try_recv().is_ok() {}
-            }
+            let mut changed = false;
             if let Some(fresh) = store.refresh() {
                 let fresh = snapshot::for_window(fresh);
                 let _ = activity.send(fresh.clone());
-                let _ = app.emit("snapshot", fresh);
+                feed.snapshot = Some(fresh);
+                changed = true;
+            }
+            if last_scan.is_none_or(|at| at.elapsed() >= Duration::from_secs(2)) {
+                last_scan = Some(Instant::now());
+                let orchestra = reader.read(&runs.receipts());
+                changed |= feed.orchestra != orchestra;
+                feed.orchestra = orchestra;
+            }
+            if changed {
+                *live.0.lock().unwrap() = feed.clone();
+                let _ = app.emit("live-feed", &feed);
+            }
+            if rx.recv_timeout(Duration::from_secs(5)).is_ok() {
+                std::thread::sleep(Duration::from_millis(150));
+                while rx.try_recv().is_ok() {}
             }
         }
     });
@@ -105,6 +123,7 @@ fn main() {
     let usage_store = Arc::new(usage::Store::default());
     let activity_store = Arc::new(activity::Store::default());
     let runs_store = Arc::new(runs::Store::default());
+    let live_store = Arc::new(live::Store::default());
     let projects_store = Arc::new(projects::Store::default());
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
@@ -117,11 +136,12 @@ fn main() {
         .manage(usage_store.clone())
         .manage(activity_store.clone())
         .manage(runs_store.clone())
+        .manage(live_store.clone())
         .manage(projects_store.clone())
         .manage(tasks::Store::default())
         .manage(accounts::Store::default())
         .invoke_handler(tauri::generate_handler![
-            get_snapshot, action, usage::usage_summary, usage::export::usage_export, activity::activity_dashboard,
+            get_live, action, usage::usage_summary, usage::export::usage_export, activity::activity_dashboard,
             activity::activity_day, activity::activity_open,
             tasks::task_settings, tasks::task_preset_save, tasks::task_preset_delete,
             tasks::task_browse, tasks::task_preview, tasks::task_launch, tasks::task_status,
@@ -160,7 +180,7 @@ fn main() {
                 })
                 .build(app)?;
             let (activity_updates, updates) = mpsc::channel();
-            watch_snapshot(app.handle().clone(), store.clone(), activity_updates);
+            watch_snapshot(app.handle().clone(), store.clone(), activity_updates, live_store, runs_store.clone());
             usage::start(app.handle().clone(), usage_store);
             activity::start(app.handle().clone(), activity_store, store, updates);
             runs::start(app.handle().clone(), runs_store);

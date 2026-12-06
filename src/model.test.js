@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { elapsed, quiet, tone, timeLabel, viewModel, shiftTimes } from './model.js';
-import { boardHtml, inspectorHtml } from './render.js';
+import { accountsHtml, boardHtml, inspectorHtml } from './render.js';
 
 const fixture = name => JSON.parse(fs.readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
 const at = iso => Date.parse(iso);
@@ -60,44 +60,40 @@ test('claude node lists 5', () => {
   assert.deepEqual(vm.header, { running: 5, waiting: 2 });
 });
 
-test('fallback edge dashed', () => {
+test('a limited account stays on the strip while the remaining chats have cards', () => {
   const vm = viewModel(fixture('limit'), NOW);
-  const edge = vm.edges.find(e => e.from === 'codexA' && e.to === 'cosA');
-  assert.deepEqual(edge, { from: 'codexA', to: 'cosA', live: true, fallback: true });
-  assert.equal(vm.edges.find(e => e.from === 'claude' && e.to === 'codexA').live, false);
-  assert.equal(vm.nodes.codexA.limit.tone, 'alert');
-  assert.equal(vm.nodes.codexA.status, 'Limited until 19:22');
+  assert.equal(vm.accounts.find(account => account.key === 'codexA').limit.tone, 'alert');
+  assert.match(accountsHtml(vm), /Limited until 19:22/);
+  assert.doesNotMatch(boardHtml(vm), /data-node="codexA"/);
 });
 
 test('worker node carries job, model and effort', () => {
-  const { codexB, codexA, cosA } = viewModel(fixture('busy'), NOW).nodes;
-  assert.equal(codexB.job.title, 'House windows v5 v6 b');
-  assert.deepEqual(codexB.chips, ['GPT-6.2 Sol', 'high']);
-  assert.equal(codexA.status, 'Crashed 15:31');
-  assert.equal(codexA.statusTone, 'alert');
-  assert.equal(cosA.value, 'round 3/8');
+  const { 'worker:codex-b3': codex } = viewModel(fixture('busy'), NOW).nodes;
+  assert.equal(codex.job.title, 'House windows v5 v6 b');
+  assert.deepEqual(codex.chips, ['GPT-6.2 Sol', 'high']);
 });
 
 test('cos round without a known total', () => {
   const s = fixture('busy');
   s.agents.cosA.job.of = null;
-  assert.equal(viewModel(s, NOW).nodes.cosA.value, 'round 3');
+  const board = boardHtml(viewModel(s, NOW));
+  assert.match(board, /round 3</);
+  assert.doesNotMatch(board, /round 3\//);
 });
 
 test('the timeline keeps its lanes and range while waiting for the first snapshot', () => {
   const { timeline } = viewModel(null, NOW, 'hour');
   assert.equal(timeline.toMs - timeline.fromMs, 3_600_000);
-  assert.deepEqual(timeline.rows.map(row => row.label), ['Claude', 'Codex A', 'Codex B', 'CoS A', 'CoS B']);
+  assert.deepEqual(timeline.rows.map(row => row.label), ['Claude']);
   assert.ok(timeline.rows.every(row => row.spans.length === 0));
 });
 
 test('timeline spans for the last hour', () => {
   const rows = viewModel(fixture('busy'), NOW, 'hour').timeline.rows;
-  assert.deepEqual(rows.map(r => r.label), ['Claude', 'Codex A', 'Codex B', 'CoS A', 'CoS B']);
-  const codexA = rows.find(r => r.label === 'Codex A');
-  assert.deepEqual(codexA.spans.map(s => [s.fromMs, s.toMs, s.outcome]), [[at('2026-12-05T16:42:00Z'), at('2026-12-05T16:59:00Z'), 'ok']]);
-  const codexB = rows.find(r => r.label === 'Codex B');
-  assert.equal(codexB.spans.at(-1).toMs, NOW);
+  assert.deepEqual(rows.map(r => r.label), ['Claude', 'Review lamp model', 'House windows v5 v6 b', 'Shelf export', 'Garage 2003 data']);
+  const shelf = rows.find(r => r.label === 'Shelf export');
+  assert.deepEqual(shelf.spans, [{ fromMs: at('2026-12-05T16:42:00Z'), toMs: at('2026-12-05T16:59:00Z'), outcome: 'ok' }]);
+  assert.equal(rows[2].spans[0].toMs, NOW);
 });
 
 test('claude row merges overlapping sessions', () => {
@@ -112,28 +108,16 @@ test('shiftTimes moves a fixture to now', () => {
   assert.equal(shifted.claude[0].startedAt, '2026-12-05T17:19:00.000Z');
 });
 
-test('inspector lists the newest 8 runs and counts the rest', () => {
-  const s = fixture('busy');
-  s.runsToday.cosB = Array.from({ length: 20 }, (_, i) => ({ id: `r${i}`, title: `Job ${i}`, project: 'P',
-    startedAt: `2026-12-05T1${Math.floor(i / 6)}:${String((i % 6) * 10).padStart(2, '0')}:00Z`,
-    endedAt: `2026-12-05T1${Math.floor(i / 6)}:${String((i % 6) * 10 + 5).padStart(2, '0')}:00Z`, outcome: 'ok' }));
-  const html = inspectorHtml(viewModel(s, NOW), 'cosB', null);
-  assert.equal((html.match(/class="run"/g) ?? []).length, 8);
-  assert.match(html, /Job 19/);
-  assert.doesNotMatch(html, /Job 11</);
-  assert.match(html, /12 more today/);
-});
-
 test('no outline gauge at 0 %', () => {
   const s = fixture('busy');
   const rims = snap => (boardHtml(viewModel(snap, NOW)).match(/class="rim"/g) ?? []).length;
   const before = rims(s);
-  s.limits.codexA.fiveHour = 0;
+  s.limits.claude.fiveHour = 0;
   assert.equal(rims(s), before - 1);
 });
 
 test('action error shown', () => {
   const vm = viewModel(fixture('busy'), NOW);
-  assert.match(inspectorHtml(vm, 'codexB', 'Already finished'), /Already finished/);
-  assert.doesNotMatch(inspectorHtml(vm, 'codexB', null), /class="action-error"/);
+  assert.match(inspectorHtml(vm, 'worker:codex-b3', 'Already finished'), /Already finished/);
+  assert.doesNotMatch(inspectorHtml(vm, 'worker:codex-b3', null), /class="action-error"/);
 });

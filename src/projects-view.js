@@ -299,7 +299,7 @@ export function connectProjects(invoke, { live, review }) {
   async function runAction(button) {
     const { id, open, pin, node, title } = button.dataset;
     if (open === 'read' || open === 'handoff') return read(button, open === 'handoff');
-    if (open === 'live') return live(node);
+    if (open === 'live') return live(node, id);
     if (open === 'review') return review(id, title, folder);
     if (!invoke || pending.has(id)) return;
     const currentFolder = folder;

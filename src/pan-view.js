@@ -266,7 +266,7 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
   function refresh() {
     if (!active) return;
     windowSize = sizeOf(viewport);
-    const elements = new Set(stage.querySelectorAll('.node, #stale:not([hidden]) > *'));
+    const elements = new Set(stage.querySelectorAll('.node:not(.motion-exit), #stale:not([hidden]) > *'));
     for (const element of observed) {
       if (!elements.has(element)) {
         resizeObserver.unobserve(element);

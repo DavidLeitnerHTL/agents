@@ -2,7 +2,7 @@ mod desk;
 mod index;
 mod messages;
 mod open;
-mod sources;
+pub(crate) mod sources;
 #[cfg(test)]
 mod tests;
 
@@ -73,7 +73,7 @@ impl Session {
     }
 }
 
-fn folder_key(folder: &str) -> String {
+pub(crate) fn folder_key(folder: &str) -> String {
     if cfg!(windows) {
         let folder = folder.replace('/', "\\").to_lowercase();
         let folder = if let Some(unc) = folder.strip_prefix("\\\\?\\unc\\") {
