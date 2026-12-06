@@ -98,15 +98,13 @@ function coverage(data) {
 
 export function usageHtml(data) {
   if (!data?.lastScan) return '';
-  return `<div class="usage-content">
-    <section class="usage-hero" aria-label="All-time usage">
-      <div><h1>Recorded tokens</h1><strong>${amount(data.recordedAllTime)}</strong>
+  return `<section class="usage-hero" aria-label="All-time usage">
+      <div><strong>${amount(data.recordedAllTime)}</strong>
         <p>${data.recordedSince ? `All time, since ${dayLabel(data.recordedSince)}` : 'No recorded usage yet'}</p></div>
       <div class="usage-estimate"><h2>CoS estimate</h2><strong>${amount(data.estimateAllTime, true)}</strong><p>All time</p></div>
     </section>
     <div class="usage-overview"><div class="usage-providers"><h2>By provider</h2>
       ${['claude', 'codex', 'cos'].map(kind => provider(kind, data)).join('')}</div>${chart(data)}</div>
     <div class="usage-lists">${ranking('Models', data.models, 'model')}${ranking('Projects', data.projects, 'project')}</div>
-    ${coverage(data)}
-  </div>`;
+    ${coverage(data)}`;
 }

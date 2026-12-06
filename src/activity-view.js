@@ -36,7 +36,7 @@ export function needsHtml(rows, opened = new Set(), errors = new Map(), pending 
           ${row.action === 'details' ? `aria-expanded="${show}"` : ''}${pending.has(row.id) ? ' disabled' : ''}>
           ${show ? 'Close details' : action}
         </button>
-        <button type="button" class="activity-dismiss" data-dismiss="${esc(row.id)}"
+      <button type="button" class="btn activity-dismiss" data-dismiss="${esc(row.id)}"
           aria-label="Dismiss ${esc(row.title)}"${pending.has(row.id) ? ' disabled' : ''}>Dismiss</button>
       </div>
     </li>`;

@@ -10,7 +10,7 @@
     <header class="bar">
       <div class="bar-leading">
         <nav class="seg view-switch" aria-label="Agents view">
-          <button type="button" data-view="live" aria-pressed="true" aria-controls="board timeline">Live</button>
+          <button type="button" data-view="live" aria-pressed="true" aria-controls="live">Live</button>
           <button type="button" data-view="projects" aria-pressed="false" aria-controls="projects">Projects</button>
           <button type="button" data-view="tasks" aria-pressed="false" aria-controls="tasks">Tasks</button>
           <button type="button" data-view="runs" aria-pressed="false" aria-controls="runs">Runs</button>
@@ -22,9 +22,6 @@
         <p class="usage-status" id="usage-status" role="status" hidden></p>
       </div>
       <div class="bar-trailing">
-        <div class="seg" id="live-range" role="group" aria-label="Timeline range">
-          <button data-range="hour" aria-pressed="true">1 hour</button><button data-range="today" aria-pressed="false">Today</button>
-        </div>
         <div class="seg" id="usage-range" role="group" aria-label="Token usage range" hidden>
           <button data-range="today" aria-pressed="false">Today</button><button data-range="7d" aria-pressed="false">7 days</button>
           <button data-range="30d" aria-pressed="true">30 days</button><button data-range="all" aria-pressed="false">All</button>
@@ -54,20 +51,29 @@
         </details>
       </div>
     </header>
-<div class="viewport" id="viewport">
-  <div class="stage" id="stage">
-    <main class="board" id="board">
-      <svg class="edges" id="edges" aria-hidden="true"></svg>
-      <div class="cols" id="cols"></div>
-      <div class="stale" id="stale" hidden><b>Waiting for V-Notch</b><span>The view updates as soon as V-Notch publishes again.</span></div>
-    </main>
-    <section class="timeline" id="timeline" aria-label="Who worked when"></section>
-    <aside class="inspector" id="inspector" aria-live="polite" inert></aside>
-    <main class="projects scroll" id="projects" aria-label="Projects" hidden>
-      <div class="projects-content">
-        <div id="project-action-status" class="project-action-status" role="status"></div>
+    <div class="live-view" id="live">
+      <div class="viewport" id="viewport">
+        <div class="stage" id="stage">
+          <main class="board" id="board">
+            <svg class="edges" id="edges" aria-hidden="true"></svg>
+            <div class="cols" id="cols"></div>
+            <div class="stale" id="stale" hidden><b>Waiting for V-Notch</b><span>The view updates as soon as V-Notch publishes again.</span></div>
+          </main>
+        </div>
+        <aside class="inspector" id="inspector" aria-live="polite" inert></aside>
+        <button type="button" class="btn recenter" id="recenter" aria-keyshortcuts="Control+0" title="Re-centre (Ctrl+0)" hidden>Re-centre</button>
+      </div>
+      <footer class="live-dock">
+        <section class="timeline" id="timeline" aria-label="Who worked when"></section>
+        <div class="seg" id="live-range" role="group" aria-label="Timeline range">
+          <button type="button" data-range="hour" aria-pressed="true">1 hour</button><button type="button" data-range="today" aria-pressed="false">Today</button>
+        </div>
+      </footer>
+    </div>
+    <main class="projects page" id="projects" aria-label="Projects" tabindex="0" hidden>
+      <div class="page-content">
         <div id="project-desk">
-          <div class="project-heading">
+          <div class="page-heading">
             <h1>Project desk</h1>
             <div class="project-selector">
               <label for="project-folder">Folder</label>
@@ -75,6 +81,7 @@
               <button type="button" class="btn" id="project-browse">Browse…</button>
             </div>
           </div>
+          <div id="project-action-status" class="project-action-status" role="status"></div>
           <p class="project-note project-path" id="project-path" hidden></p>
           <p class="project-note" id="project-status" role="status">Indexing local history…</p>
           <div class="project-columns">
@@ -104,24 +111,27 @@
           </div>
         </div>
         <div id="project-search" hidden>
-          <h1>Search local history</h1>
+          <div class="page-heading"><h1>Search local history</h1></div>
+          <div id="project-search-action-status" class="project-action-status" role="status"></div>
           <input type="search" id="project-query" aria-label="Search local history" maxlength="250"
             placeholder="Search Claude, Codex and CoS…" autocomplete="off" spellcheck="false">
           <p class="project-note" id="project-search-status" role="status"></p>
           <ul id="project-matches" aria-label="Matching messages"></ul>
         </div>
         <article class="project-reader" id="project-reader" hidden>
-          <button type="button" class="btn" id="project-back">← Back</button>
-          <h1 id="project-reader-title"></h1>
+          <div class="page-heading">
+            <h1 id="project-reader-title"></h1>
+            <button type="button" class="btn" id="project-back">← Back</button>
+          </div>
           <p class="project-note" id="project-reader-status" role="status"></p>
           <div id="project-reader-body"></div>
         </article>
       </div>
     </main>
-    <main class="tasks scroll" id="tasks" aria-label="Tasks" hidden>
-      <div class="tasks-content">
+    <main class="tasks page" id="tasks" aria-label="Tasks" tabindex="0" hidden>
+      <div class="page-content tasks-content">
         <form class="task-composer" id="task-form">
-          <div class="task-heading">
+          <div class="page-heading">
             <h1>Start a Task</h1>
             <button type="button" class="btn" id="task-presets-toggle" aria-expanded="false" aria-controls="task-presets">Presets</button>
           </div>
@@ -197,10 +207,10 @@
         </aside>
       </div>
     </main>
-    <main class="runs scroll" id="runs" aria-label="Runs" hidden>
-      <div class="runs-content">
+    <main class="runs page" id="runs" aria-label="Runs" tabindex="0" hidden>
+      <div class="page-content">
         <div id="run-list">
-          <div class="runs-heading">
+          <div class="page-heading">
             <h1 id="run-heading">Run receipts</h1>
             <div class="run-filters">
               <label>Project <select id="run-project"><option value="">All projects</option></select></label>
@@ -217,21 +227,29 @@
           <div id="routing-results" hidden></div>
         </div>
         <article class="run-review" id="run-review" hidden>
-          <button type="button" class="btn" id="run-back">← Back to runs</button>
-          <h1 id="run-review-title"></h1>
+          <div class="page-heading">
+            <h1 id="run-review-title"></h1>
+            <button type="button" class="btn" id="run-back">← Back to runs</button>
+          </div>
           <p class="run-note" id="run-review-folder"></p>
           <p class="run-note" id="run-review-status" role="status"></p>
           <div id="run-review-content"></div>
         </article>
       </div>
     </main>
-    <main class="usage scroll" id="tokens" aria-label="Tokens" hidden></main>
-    <main class="accounts scroll" id="accounts" aria-label="Accounts" hidden>
-      <div class="accounts-content">
-        <div class="accounts-header">
-          <div><h1>Accounts</h1><p class="account-meta">Local readiness and limits. Last reported usage may lag behind the provider.</p></div>
+    <main class="usage page" id="tokens" aria-label="Tokens" tabindex="0" hidden>
+      <div class="page-content">
+        <div class="page-heading"><h1>Recorded tokens</h1></div>
+        <div id="usage-content"></div>
+      </div>
+    </main>
+    <main class="accounts page" id="accounts" aria-label="Accounts" tabindex="0" hidden>
+      <div class="page-content">
+        <div class="page-heading">
+          <h1>Accounts</h1>
           <div class="account-actions"><span class="account-meta" id="account-checked"></span><button type="button" class="btn" id="account-refresh">Refresh</button></div>
         </div>
+        <p class="account-meta">Local readiness and limits. Last reported usage may lag behind the provider.</p>
         <div class="accounts-toolbar">
           <form id="account-add">
             <label for="account-name">New Codex slot</label>
@@ -269,17 +287,14 @@
         </section>
       </div>
     </main>
-    <main class="activity scroll" id="activity" aria-label="Needs You" hidden>
-      <div class="activity-content">
-        <h1 id="activity-title">Needs You</h1>
+    <main class="activity page" id="activity" aria-label="Needs You" tabindex="0" hidden>
+      <div class="page-content">
+        <div class="page-heading"><h1 id="activity-title">Needs You</h1></div>
         <p class="activity-note" id="history-status" role="status" hidden></p>
         <label class="activity-day" id="history-picker" hidden>Day <select id="history-day"></select></label>
         <div id="activity-list"></div>
       </div>
     </main>
-  </div>
-  <button type="button" class="recenter" id="recenter" aria-keyshortcuts="Control+0" title="Re-centre (Ctrl+0)" hidden>Re-centre</button>
-</div>
 <script type="module" src="app.js"></script>
 </body>
 </html>

@@ -1,13 +1,13 @@
-import { DEFAULT_PAN, HOME_MARGIN, MIN_ZOOM, clampPan, glideStep, homePan, sanitizePan, zoomAt } from './pan.js';
+import { DEFAULT_PAN, clampPan, glideStep, homePan, sanitizePan, zoomAt } from './pan.js';
 
-const STORAGE_KEY = 'agents.pan.v2.';
-const INTERACTIVE = 'button, a[href], input, select, textarea, label, summary, [contenteditable], [tabindex], [role="button"], [role="link"], .row, .run, .item, .run-summary, .run-file pre, .project-row, .project-reader pre';
+const STORAGE_KEY = 'agents.pan.v2.live';
+const INTERACTIVE = 'button, .node, .inspector';
 const isEmpty = target => !target.closest(INTERACTIVE);
 const sizeOf = element => ({ width: element.clientWidth, height: element.clientHeight });
 
-function loadPan(view) {
+function loadPan() {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY + view));
+    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY));
     return saved && Number.isFinite(saved.x) && Number.isFinite(saved.y) && Number.isFinite(saved.zoom)
       ? sanitizePan(saved) : null;
   } catch {
@@ -36,19 +36,9 @@ function contentBounds(stage, elements) {
   return Number.isFinite(left) ? { x: left, y: top, width: right - left, height: bottom - top } : null;
 }
 
-function contentElements(stage, view) {
-  if (view === 'live') return [...stage.querySelectorAll('.node, #timeline:not(:empty), #stale:not([hidden]) > *')];
-  const panel = stage.querySelector('#' + view);
-  if (!panel) return [];
-  // When the minimum zoom cannot fit a long list, frame its native scrolling area.
-  if (panel.scrollHeight > panel.clientHeight + 1) return [panel];
-  return [...(panel.firstElementChild?.children ?? [])];
-}
-
 export function enablePan(viewport, stage, recenter, reduceMotion) {
-  stage.style.setProperty('--pan-inset', `${2 * HOME_MARGIN}px`);
-  stage.style.setProperty('--pan-min-zoom', MIN_ZOOM);
-  let view, manual = null;
+  let active = false;
+  let manual = loadPan();
   let pan = DEFAULT_PAN, home = DEFAULT_PAN;
   let windowSize = sizeOf(viewport), bounds = null;
   let frame = null;
@@ -74,10 +64,9 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
   function save() {
     clearTimeout(saveTimer);
     saveTimer = undefined;
-    if (!view) return;
     try {
-      if (manual) localStorage.setItem(STORAGE_KEY + view, JSON.stringify(manual));
-      else localStorage.removeItem(STORAGE_KEY + view);
+      if (manual) localStorage.setItem(STORAGE_KEY, JSON.stringify(manual));
+      else localStorage.removeItem(STORAGE_KEY);
     } catch {}
   }
 
@@ -198,12 +187,7 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
   recenter.addEventListener('click', reset);
 
   viewport.addEventListener('wheel', e => {
-    const chart = e.target.closest('.usage-chart-scroll');
-    if (!e.ctrlKey && (e.shiftKey || e.deltaX) && chart && chart.scrollWidth > chart.clientWidth) return;
-    const textarea = e.target.closest('textarea');
-    if (!e.ctrlKey && !e.shiftKey && textarea && textarea.scrollHeight > textarea.clientHeight) return;
-    const scroll = e.target.closest('.scroll');
-    if (!e.ctrlKey && !e.shiftKey && scroll && scroll.scrollHeight > scroll.clientHeight) return;
+    if (e.target.closest('.inspector')) return;
     e.preventDefault();
     if (drag || !bounds) return;
     stopMotion();
@@ -220,7 +204,7 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
   const arrows = { ArrowLeft: [32, 0], ArrowRight: [-32, 0], ArrowUp: [0, 32], ArrowDown: [0, -32] };
   // Capture the reset before focused inputs or view-specific handlers can consume it.
   addEventListener('keydown', e => {
-    if (e.ctrlKey && !e.altKey && !e.metaKey && (e.key === '0' || e.code === 'Digit0' || e.code === 'Numpad0')) {
+    if (active && e.ctrlKey && !e.altKey && !e.metaKey && (e.key === '0' || e.code === 'Digit0' || e.code === 'Numpad0')) {
       e.preventDefault();
       e.stopPropagation();
       finishDrag();
@@ -242,9 +226,9 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
   resizeObserver.observe(viewport);
   resizeObserver.observe(stage);
   function refresh() {
-    if (!view) return;
+    if (!active) return;
     windowSize = sizeOf(viewport);
-    const elements = new Set(contentElements(stage, view));
+    const elements = new Set(stage.querySelectorAll('.node, #stale:not([hidden]) > *'));
     for (const element of observed) {
       if (!elements.has(element)) {
         resizeObserver.unobserve(element);
@@ -279,17 +263,18 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
   addEventListener('pagehide', save);
 
   return {
-    setView(next) {
-      if (view !== next) {
+    setActive(next) {
+      if (active === next) return;
+      if (!next) {
         finishDrag();
         stopMotion();
         save();
-        view = next;
-        manual = loadPan(view);
+        bounds = null;
         moved = false;
         emptyClicks = 0;
       }
-      refresh();
+      active = next;
+      if (active) refresh();
     },
   };
 }

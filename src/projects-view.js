@@ -84,6 +84,7 @@ export function connectProjects(invoke, { live, review }) {
   const $ = id => document.getElementById(id);
   const panel = $('projects'), selector = $('project-folder'), input = $('project-query');
   const note = $('project-status'), searchNote = $('project-search-status');
+  const actionStatus = () => $(searching ? 'project-search-action-status' : 'project-action-status');
   const matches = $('project-matches'), reader = $('project-reader');
   let visible = false, searching = false, reading = false, folder = null, status;
   let deskRequest = 0, searchRequest = 0, readRequest = 0, timer, scroll = 0, opener, lastQuery;
@@ -156,7 +157,7 @@ export function connectProjects(invoke, { live, review }) {
   function chooseFolder(next) {
     if (folder === next) return;
     folder = next;
-    $('project-action-status').replaceChildren();
+    actionStatus().replaceChildren();
     $('project-path').textContent = next;
     $('project-path').title = next;
     $('project-path').hidden = !next;
@@ -221,7 +222,7 @@ export function connectProjects(invoke, { live, review }) {
   }
 
   function tab(search, focus = false) {
-    $('project-action-status').replaceChildren();
+    actionStatus().replaceChildren();
     searching = search;
     reading = false;
     readRequest++;
@@ -256,7 +257,7 @@ export function connectProjects(invoke, { live, review }) {
     searchRequest++;
     deskRequest++;
     const ticket = ++readRequest;
-    $('project-action-status').replaceChildren();
+    actionStatus().replaceChildren();
     contents();
     panel.scrollTop = 0;
     $('project-reader-title').textContent = title;
@@ -293,7 +294,7 @@ export function connectProjects(invoke, { live, review }) {
     if (!invoke || pending.has(id)) return;
     const currentFolder = folder;
     const currentSearch = searching;
-    const error = $('project-action-status');
+    const error = actionStatus();
     error.replaceChildren();
     pending.add(id);
     button.disabled = true;

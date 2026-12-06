@@ -61,11 +61,11 @@ function render() {
   document.body.classList.toggle('is-stale', vm.stale);
   $('stale').hidden = !vm.stale;
   $('header').innerHTML = headerHtml(vm);
+  $('timeline').innerHTML = timelineHtml(vm);
   state.wasStale = vm.stale;
   if (vm.nodes) {
     $('cols').innerHTML = boardHtml(vm);
     $('cols').classList.toggle('enter', state.first && !reduced && !preview.static);
-    $('timeline').innerHTML = timelineHtml(vm);
     for (const node of document.querySelectorAll('.node')) node.classList.toggle('sel', node.dataset.node === state.selected);
   }
   renderInspector(vm);
@@ -224,7 +224,7 @@ async function loadUsage() {
     const chartScroll = oldChart?.scrollLeft ?? 0;
     const focused = document.activeElement;
     const focusedDetail = focused?.closest('details')?.dataset.usageDetail;
-    panel.innerHTML = usageHtml(data);
+    $('usage-content').innerHTML = usageHtml(data);
     for (const el of panel.querySelectorAll('details')) {
       el.open = expanded.has(el.dataset.usageDetail);
       if (el.dataset.usageDetail === focusedDetail) el.querySelector('summary').focus({ preventScroll: true });
@@ -384,15 +384,11 @@ function setView(view, workerId) {
   const reviewingRuns = state.view === 'runs';
   const projectDesk = state.view === 'projects';
   const accounts = state.view === 'accounts';
+  const live = state.view === 'live';
+  if (!live) panView.setActive(false);
   try { localStorage.setItem('agents.view', state.view); } catch {}
-  document.body.classList.toggle('view-tokens', tokens);
-  document.body.classList.toggle('view-activity', activity);
-  document.body.classList.toggle('view-tasks', tasks);
-  document.body.classList.toggle('view-runs', reviewingRuns);
-  document.body.classList.toggle('view-projects', projectDesk);
-  document.body.classList.toggle('view-accounts', accounts);
   for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === state.view));
-  for (const id of ['header', 'live-range', 'board', 'timeline', 'inspector']) $(id).hidden = state.view !== 'live';
+  for (const id of ['header', 'live']) $(id).hidden = !live;
   for (const id of ['usage-status', 'usage-range', 'usage-export', 'tokens']) $(id).hidden = !tokens;
   if (!tokens) $('usage-export').open = false;
   for (const id of ['activity-tabs', 'activity']) $(id).hidden = !activity;
@@ -411,11 +407,11 @@ function setView(view, workerId) {
   } else if (activity) {
     renderActivity();
     loadHistory();
-  } else if (state.view === 'live') {
+  } else if (live) {
     render();
+    panView.setActive(true);
     if (!reduced && !preview.static) liveFrame = requestAnimationFrame(loop);
   }
-  panView.setView(state.view);
 }
 
 for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => setView(b.dataset.view));

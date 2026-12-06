@@ -18,7 +18,7 @@ const timeSpan = (item, nowMs) => {
 };
 
 const rim = (limit, color) => limit?.pct > 0
-  ? `<svg class="rim" aria-hidden="true"><rect x="1" y="1" rx="14" pathLength="100" stroke="${limit.tone === 'alert' ? COLORS.alert : color}" stroke-dasharray="${limit.pct} 100"/></svg>` : '';
+  ? `<svg class="rim" aria-hidden="true"><rect x="1" y="1" pathLength="100" stroke="${limit.tone === 'alert' ? COLORS.alert : color}" stroke-dasharray="${limit.pct} 100"/></svg>` : '';
 
 const value = node => {
   if (!node.limit) return `<span class="val">${esc(node.value)}</span>`;

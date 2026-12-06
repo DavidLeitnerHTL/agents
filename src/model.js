@@ -62,7 +62,8 @@ function workerNode(key, name, kind, agent = { state: 'off' }, limit, runs = [])
 }
 
 export function viewModel(snapshot, nowMs, range = 'hour') {
-  if (!snapshot) return { stale: true, empty: true, header: { running: 0, waiting: 0 }, nodes: null, edges: [], timeline: [] };
+  if (!snapshot) return { stale: true, empty: true, header: { running: 0, waiting: 0 }, nodes: null, edges: [],
+    timeline: timeline({}, {}, nowMs, range) };
   const stale = nowMs - ms(snapshot.updatedAt) > STALE_MS;
   const limits = snapshot.limits ?? {};
   const agents = snapshot.agents ?? {};
@@ -108,9 +109,10 @@ function timeline(snapshot, nodes, nowMs, range) {
   const claude = (snapshot.claudeSpans ?? []).map(s => ({ fromMs: ms(s.from), toMs: s.to ? ms(s.to) : nowMs, outcome: 'ok' }));
   const rows = [{ key: 'claude', label: 'Claude', kind: 'claude', spans: union(clip(claude)) }];
   for (const [key, label, kind] of WORKERS) {
-    const done = (nodes[key].runs ?? []).map(r => ({ fromMs: ms(r.startedAt), toMs: ms(r.endedAt), outcome: r.outcome }));
-    const job = nodes[key].job ? [{ fromMs: ms(nodes[key].job.startedAt), toMs: nowMs, outcome: 'run' }] : [];
-    rows.push({ key, label, kind, spans: clip([...done, ...job].sort((a, b) => a.fromMs - b.fromMs)) });
+    const { runs, job } = nodes[key] ?? {};
+    const done = (runs ?? []).map(r => ({ fromMs: ms(r.startedAt), toMs: ms(r.endedAt), outcome: r.outcome }));
+    const active = job ? [{ fromMs: ms(job.startedAt), toMs: nowMs, outcome: 'run' }] : [];
+    rows.push({ key, label, kind, spans: clip([...done, ...active].sort((a, b) => a.fromMs - b.fromMs)) });
   }
   return { fromMs: from, toMs: nowMs, rows };
 }
