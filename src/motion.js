@@ -3,6 +3,7 @@ import { compactTokens } from './usage.js';
 const viewAnimations = new WeakMap();
 const animations = new Set();
 const counters = new Map();
+const MAX_ANIMATED_ROWS = 50;
 let preference, counterFrame;
 
 export function motionAllowed() {
@@ -87,6 +88,11 @@ export function replaceContent(container, html) {
     container.innerHTML = html;
     return;
   }
+  const oldRows = container.querySelectorAll('[data-motion-row]');
+  if (oldRows.length > MAX_ANIMATED_ROWS) {
+    container.innerHTML = html;
+    return;
+  }
   const metrics = new Map();
   for (const element of container.querySelectorAll('[data-metric]')) {
     const counter = counters.get(element);
@@ -94,26 +100,27 @@ export function replaceContent(container, html) {
     counters.delete(element);
   }
   const before = new Map();
-  for (const element of container.querySelectorAll('[data-motion-row]')) {
+  for (const element of oldRows) {
     const rect = visibleRect(element);
     before.set(element.dataset.motionRow, { element, rect });
   }
   container.innerHTML = html;
 
-  const rows = [...container.querySelectorAll('[data-motion-row]')];
-  if (rows.length || before.size) {
+  const rows = container.querySelectorAll('[data-motion-row]');
+  if (rows.length <= MAX_ANIMATED_ROWS && (rows.length || before.size)) {
     const timing = motionTiming('--motion-view');
-    const moves = rows.map(element => {
+    const moves = Array.from(rows, element => {
       const previous = before.get(element.dataset.motionRow);
       before.delete(element.dataset.motionRow);
-      return { element, previous, rect: visibleRect(element) };
+      const rect = visibleRect(element);
+      const width = rect && previous?.rect ? element.offsetWidth : 0;
+      return { element, previous, rect, scale: width ? rect.width / width : 1 };
     });
-    for (const { element, previous, rect } of moves) {
+    for (const { element, previous, rect, scale } of moves) {
       if (!rect) continue;
       if (!previous) {
         play(element, [{ opacity: 0, transform: 'translateY(4px)' }, { opacity: 1, transform: 'none' }], timing);
       } else if (previous.rect) {
-        const scale = element.offsetWidth ? rect.width / element.offsetWidth : 1;
         const x = (previous.rect.left - rect.left) / scale;
         const y = (previous.rect.top - rect.top) / scale;
         if (Math.abs(x) > 1 || Math.abs(y) > 1) {
@@ -125,6 +132,8 @@ export function replaceContent(container, html) {
       container.classList.add('motion-list');
       const host = container.getBoundingClientRect();
       const scale = container.offsetWidth ? host.width / container.offsetWidth : 1;
+      const { clientLeft, clientTop } = container;
+      const exitTiming = motionTiming('--motion-press');
       for (const { element, rect } of before.values()) {
         if (!rect) continue;
         // Collapse the space immediately, then animate the departing row over the new layout.
@@ -137,13 +146,13 @@ export function replaceContent(container, html) {
           for (const key of Object.keys(child.dataset)) delete child.dataset[key];
         }
         Object.assign(element.style, {
-          left: `${(rect.left - host.left) / scale - container.clientLeft}px`,
-          top: `${(rect.top - host.top) / scale - container.clientTop}px`,
+          left: `${(rect.left - host.left) / scale - clientLeft}px`,
+          top: `${(rect.top - host.top) / scale - clientTop}px`,
           width: `${rect.width / scale}px`,
         });
         container.append(element);
         play(element, [{ opacity: 1, transform: 'none' }, { opacity: 0, transform: 'scaleY(0.82)' }],
-          motionTiming('--motion-press'), () => element.remove());
+          exitTiming, () => element.remove());
       }
     }
   }

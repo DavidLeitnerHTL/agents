@@ -71,7 +71,7 @@ export function headerHtml(vm) {
   if (vm.stale) return `<span class="state"><i style="background:#61666e"></i>Waiting for V-Notch</span>`;
   const { running, waiting } = vm.header;
   if (!running && !waiting) return `<span class="state"><i style="background:#61666e"></i>Nothing running</span>`;
-  return (running ? `<span class="state is-running"><i style="background:${COLORS.ok}"></i><span><span class="num" data-metric="running" data-value="${running}">${running}</span> running</span></span>` : '') +
+  return (running ? `<span class="state"><i style="background:${COLORS.ok}"></i><span><span class="num" data-metric="running" data-value="${running}">${running}</span> running</span></span>` : '') +
     (waiting ? `<span class="state"><i style="background:${COLORS.wait}"></i><span><span class="num" data-metric="waiting" data-value="${waiting}">${waiting}</span> waiting for you</span></span>` : '');
 }
 

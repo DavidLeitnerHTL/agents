@@ -42,6 +42,7 @@ let usageRequest = 0;
 let exportingUsage = false;
 let activityRequest = 0;
 let historyRequest = 0;
+const pendingActions = new Set();
 const openedNeeds = new Set();
 const pendingNeeds = new Set();
 const needErrors = new Map();
@@ -80,12 +81,10 @@ function render() {
 
 function renderInspector(vm = vmNow()) {
   const panel = $('inspector');
-  const open = Boolean(vm.nodes?.[state.selected]);
-  const focused = panel.contains(document.activeElement) ? document.activeElement.dataset : null;
-  const scrollTop = panel.dataset.node === state.selected ? panel.querySelector('.scroll')?.scrollTop ?? 0 : 0;
-  panel.classList.toggle('open', open);
-  panel.inert = !open;
-  if (!open) {
+  if (!vm.nodes || !Object.hasOwn(vm.nodes, state.selected)) {
+    const focused = panel.contains(document.activeElement);
+    panel.classList.remove('open');
+    panel.inert = true;
     if (focused) {
       const node = [...$('cols').querySelectorAll('.node')].find(node => node.dataset.node === panel.dataset.node);
       (node ?? $('viewport')).focus({ preventScroll: true });
@@ -97,15 +96,27 @@ function renderInspector(vm = vmNow()) {
   const nextKey = JSON.stringify([vm.nodes[state.selected], state.error, vm.stale]);
   if (inspectorKey === nextKey) return;
   inspectorKey = nextKey;
+  const focused = panel.contains(document.activeElement) ? document.activeElement.dataset : null;
+  const scrollTop = panel.dataset.node === state.selected ? panel.querySelector('.scroll')?.scrollTop ?? 0 : 0;
+  panel.classList.add('open');
+  panel.inert = false;
   panel.dataset.node = state.selected;
   panel.innerHTML = inspectorHtml(vm, state.selected, state.error);
   const scroll = panel.querySelector('.scroll');
   if (scroll) scroll.scrollTop = scrollTop;
-  for (const b of panel.querySelectorAll('[data-action]')) b.disabled = vm.stale;
+  updateActionButtons(panel, vm.stale);
   if (focused) {
     const button = [...panel.querySelectorAll('button:not(:disabled)')].find(({ dataset }) =>
       dataset.action === focused.action && dataset.id === focused.id && dataset.followUp === focused.followUp);
     (button ?? panel.querySelector('[data-close]'))?.focus({ preventScroll: true });
+  }
+}
+
+const actionKey = ({ dataset }) => JSON.stringify([dataset.action, dataset.id]);
+
+function updateActionButtons(panel, stale) {
+  for (const button of panel.querySelectorAll('[data-action]')) {
+    button.disabled = stale || pendingActions.has(actionKey(button));
   }
 }
 
@@ -167,7 +178,7 @@ function tick() {
   if (state.view !== 'live') return;
   const now = Date.now();
   if (state.snapshot && (now - Date.parse(state.snapshot.updatedAt) > 45_000) !== state.wasStale) return render();
-  for (const el of document.querySelectorAll('[data-time]')) {
+  for (const el of document.querySelectorAll('#cols [data-time], #inspector.open [data-time]')) {
     const t = timeLabel({ state: el.dataset.state, startedAt: el.dataset.start, lastToolAt: el.dataset.last || null }, now);
     if (el.textContent !== t.text) {
       updateTimer(el, t.text, !state.wasStale && /^\d/.test(t.text));
@@ -179,21 +190,31 @@ function tick() {
 function select(key, pointer = false) {
   state.selected = state.selected === key ? null : key;
   state.error = null;
-  $('inspector').classList.toggle('animate-inspector', pointer);
+  const panel = $('inspector');
+  panel.classList.toggle('animate-inspector', pointer);
   highlightGraph();
   renderInspector();
+  if (state.selected && !pointer) panel.querySelector('[data-close]')?.focus({ preventScroll: true });
 }
 
 async function runAction(button) {
+  const key = actionKey(button);
+  if (state.wasStale || pendingActions.has(key)) return;
+  const panel = $('inspector');
+  const node = state.selected;
   state.error = null;
+  pendingActions.add(key);
   button.disabled = true;
   try {
     if (!tauri) throw 'Actions work in the app only';
     await tauri.core.invoke('action', { kind: button.dataset.action, id: button.dataset.id });
   } catch (error) {
-    state.error = String(error);
+    if (state.selected === node && [...panel.querySelectorAll('[data-action]')].some(item => actionKey(item) === key)) {
+      state.error = String(error);
+    }
   } finally {
-    button.disabled = state.wasStale;
+    pendingActions.delete(key);
+    updateActionButtons(panel, state.wasStale);
   }
   renderInspector();
 }

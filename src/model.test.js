@@ -45,6 +45,15 @@ test('header counts', () => {
   assert.deepEqual(viewModel(fixture('quiet'), NOW).header, { running: 0, waiting: 0 });
 });
 
+test('a malformed findings count cannot enter board or inspector markup', () => {
+  const snap = fixture('busy');
+  snap.supervisor.findingsToday = '" <mark>Invalid count</mark>';
+  const vm = viewModel(snap, NOW);
+  assert.equal(vm.nodes.supervisor.findingsToday, 0);
+  assert.doesNotMatch(boardHtml(vm), /Invalid count/);
+  assert.doesNotMatch(inspectorHtml(vm, 'supervisor'), /Invalid count/);
+});
+
 test('claude node lists 5', () => {
   const vm = viewModel(fixture('many'), NOW);
   assert.equal(vm.nodes.claude.sessions.length, 5);

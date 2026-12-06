@@ -69,10 +69,12 @@ export function viewModel(snapshot, nowMs, range = 'hour') {
   const agents = snapshot.agents ?? {};
   const runs = snapshot.runsToday ?? {};
   const sessions = (snapshot.claude ?? []).map(s => ({ ...s, chips: [s.model, s.effort].filter(Boolean) }));
+  const findings = snapshot.supervisor?.findingsToday;
   const nodes = {
     claude: { key: 'claude', name: 'Claude', kind: 'claude', limit: limitOf(limits.claude), sessions,
       value: limits.claude ? `${Math.round(limits.claude.fiveHour)} %` : '' },
-    supervisor: { key: 'supervisor', name: 'Supervisor', kind: 'supervisor', findingsToday: snapshot.supervisor?.findingsToday ?? 0,
+    supervisor: { key: 'supervisor', name: 'Supervisor', kind: 'supervisor',
+      findingsToday: Number.isSafeInteger(findings) && findings >= 0 ? findings : 0,
       open: snapshot.supervisor?.open ?? [] },
   };
   for (const [key, name, kind] of WORKERS)

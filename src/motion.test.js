@@ -34,3 +34,26 @@ test('keyboard and reduced-motion view changes are immediate and cancel an in-fl
     globalThis.getComputedStyle = originalStyle;
   }
 });
+
+test('large list updates do not measure each row for animation', async () => {
+  const { replaceContent } = await import('./motion.js?large-list');
+  const rows = Array.from({ length: 60 }, () => ({
+    dataset: { motionRow: 'row' },
+    getBoundingClientRect() { assert.fail('large list rows should not be measured'); },
+  }));
+  const list = {
+    innerHTML: '',
+    getClientRects: () => [{}],
+    querySelectorAll: selector => selector === '[data-motion-row]' ? rows : [],
+  };
+  const original = globalThis.document, originalMedia = globalThis.matchMedia;
+  globalThis.matchMedia = () => ({ matches: false });
+  globalThis.document = { hidden: false, body: { classList: { contains: () => false } } };
+  try {
+    replaceContent(list, '<ul></ul>');
+    assert.equal(list.innerHTML, '<ul></ul>');
+  } finally {
+    globalThis.document = original;
+    globalThis.matchMedia = originalMedia;
+  }
+});
