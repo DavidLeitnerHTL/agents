@@ -1,4 +1,4 @@
-mod cos;
+pub(crate) mod cos;
 #[cfg(windows)]
 mod cos_debug;
 mod history;

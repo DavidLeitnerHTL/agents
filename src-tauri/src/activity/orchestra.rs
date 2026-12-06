@@ -16,7 +16,7 @@ pub(crate) fn orchestra_dir() -> PathBuf {
         })
 }
 
-pub(super) fn profiles(orchestra: &Path) -> [cos::Profile; 2] {
+pub(crate) fn profiles(orchestra: &Path) -> [cos::Profile; 2] {
     let roaming = std::env::var_os("APPDATA")
         .map(PathBuf::from)
         .unwrap_or_default();

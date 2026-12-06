@@ -4,6 +4,7 @@ mod actions;
 mod activity;
 mod orchestra_log;
 mod picker;
+mod projects;
 mod runs;
 mod snapshot;
 mod tasks;
@@ -102,6 +103,7 @@ fn main() {
     let usage_store = Arc::new(usage::Store::default());
     let activity_store = Arc::new(activity::Store::default());
     let runs_store = Arc::new(runs::Store::default());
+    let projects_store = Arc::new(projects::Store::default());
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| show_main(app)))
         .plugin(
@@ -113,13 +115,17 @@ fn main() {
         .manage(usage_store.clone())
         .manage(activity_store.clone())
         .manage(runs_store.clone())
+        .manage(projects_store.clone())
         .manage(tasks::Store::default())
         .invoke_handler(tauri::generate_handler![
             get_snapshot, action, usage::usage_summary, usage::export::usage_export, activity::activity_dashboard,
             activity::activity_day, activity::activity_open,
             tasks::task_settings, tasks::task_preset_save, tasks::task_preset_delete,
             tasks::task_browse, tasks::task_preview, tasks::task_launch, tasks::task_status,
-            tasks::task_follow_up, runs::run_history, runs::run_review
+            tasks::task_follow_up, runs::run_history, runs::run_review,
+            projects::project_status, projects::project_desk, projects::project_search,
+            projects::project_pin, projects::project_open, projects::project_passages,
+            projects::project_handoff
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -153,6 +159,7 @@ fn main() {
             usage::start(app.handle().clone(), usage_store);
             activity::start(app.handle().clone(), activity_store, store, updates);
             runs::start(app.handle().clone(), runs_store);
+            projects::start(app.handle().clone(), projects_store);
             Ok(())
         })
         .run(tauri::generate_context!())

@@ -16,17 +16,17 @@ use tauri::{AppHandle, Emitter};
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Receipt {
-    id: String,
-    title: String,
+pub(crate) struct Receipt {
+    pub(crate) id: String,
+    pub(crate) title: String,
     project: String,
-    folder: Option<String>,
-    provider: String,
-    account: Option<String>,
+    pub(crate) folder: Option<String>,
+    pub(crate) provider: String,
+    pub(crate) account: Option<String>,
     model: Option<String>,
     switched_from: Vec<String>,
     fallback_from: Option<String>,
-    ended_at: DateTime<Utc>,
+    pub(crate) ended_at: DateTime<Utc>,
     duration_sec: Option<f64>,
     exit: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -234,6 +234,12 @@ struct Snapshot {
 #[derive(Default)]
 pub(crate) struct Store(Mutex<Snapshot>);
 
+impl Store {
+    pub(crate) fn receipts(&self) -> Arc<Vec<Receipt>> {
+        self.0.lock().unwrap().rows.clone()
+    }
+}
+
 pub(crate) fn start(app: AppHandle, store: Arc<Store>) {
     std::thread::spawn(move || {
         let source = orchestra_dir();
@@ -403,7 +409,7 @@ pub(crate) async fn run_review(
     id: String,
     store: tauri::State<'_, Arc<Store>>,
 ) -> Result<Review, String> {
-    let rows = store.0.lock().unwrap().rows.clone();
+    let rows = store.receipts();
     tauri::async_runtime::spawn_blocking(move || {
         let row = rows
             .iter()

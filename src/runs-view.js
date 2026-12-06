@@ -160,10 +160,12 @@ export function connectRuns(invoke) {
     load();
   }
 
-  async function openReview(id) {
-    const row = rows.find(row => row.id === id);
+  async function openReview(id, entry) {
+    const row = rows.find(row => row.id === id) ?? entry;
     if (!row) return;
     selected = row;
+    reviewData = null;
+    content.replaceChildren();
     listScroll = $('runs').scrollTop;
     list.hidden = true;
     review.hidden = false;
@@ -216,5 +218,6 @@ export function connectRuns(invoke) {
       else request++;
     },
     refresh: load,
+    open: openReview,
   };
 }

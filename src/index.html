@@ -13,6 +13,7 @@
       <div class="bar-leading">
         <nav class="seg view-switch" aria-label="Agents view">
           <button type="button" data-view="live" aria-pressed="true" aria-controls="board timeline">Live</button>
+          <button type="button" data-view="projects" aria-pressed="false" aria-controls="projects">Projects</button>
           <button type="button" data-view="tasks" aria-pressed="false" aria-controls="tasks">Tasks</button>
           <button type="button" data-view="runs" aria-pressed="false" aria-controls="runs">Runs</button>
           <button type="button" data-view="activity" aria-pressed="false" aria-controls="activity">Needs You</button>
@@ -37,6 +38,10 @@
           <button type="button" data-runs="receipts" aria-pressed="true" aria-controls="run-list">Receipts</button>
           <button type="button" data-runs="routing" aria-pressed="false" aria-controls="run-list">Routing</button>
         </div>
+        <div class="seg" id="project-tabs" role="group" aria-label="Projects view" hidden>
+          <button type="button" data-project-tab="desk" aria-pressed="true" aria-controls="project-desk">Desk</button>
+          <button type="button" data-project-tab="search" aria-pressed="false" aria-controls="project-search">Search</button>
+        </div>
         <details class="connections usage-export" id="usage-export" hidden>
           <summary>Export</summary>
           <div class="connection-panel">
@@ -57,6 +62,61 @@
     </main>
     <section class="timeline" id="timeline" aria-label="Who worked when"></section>
     <aside class="inspector" id="inspector" aria-live="polite" inert></aside>
+    <main class="projects scroll" id="projects" aria-label="Projects" hidden>
+      <div class="projects-content">
+        <div id="project-action-status" class="project-action-status" role="status"></div>
+        <div id="project-desk">
+          <div class="project-heading">
+            <h1>Project desk</h1>
+            <div class="project-selector">
+              <label for="project-folder">Folder</label>
+              <select id="project-folder" disabled><option>Local projects</option></select>
+              <button type="button" class="btn" id="project-browse">Browse…</button>
+            </div>
+          </div>
+          <p class="project-note project-path" id="project-path" hidden></p>
+          <p class="project-note" id="project-status" role="status">Indexing local history…</p>
+          <div class="project-columns">
+            <div>
+              <section aria-labelledby="project-pinned-title" hidden>
+                <h2 id="project-pinned-title">Pinned</h2>
+                <ul id="project-pinned"></ul>
+              </section>
+              <section aria-labelledby="project-recent-title">
+                <h2 id="project-recent-title">Recent sessions</h2>
+                <p class="project-note" id="project-recent-empty" hidden>No sessions in this folder.</p>
+                <ul id="project-recent"></ul>
+              </section>
+            </div>
+            <aside>
+              <section aria-labelledby="project-active-title">
+                <h2 id="project-active-title">Active runs</h2>
+                <p class="project-note" id="project-active-empty" hidden>No active runs.</p>
+                <ul id="project-active"></ul>
+              </section>
+              <section aria-labelledby="project-handoffs-title">
+                <h2 id="project-handoffs-title">Handoffs</h2>
+                <p class="project-note" id="project-handoffs-empty" hidden>No handoffs.</p>
+                <ul id="project-handoffs"></ul>
+              </section>
+            </aside>
+          </div>
+        </div>
+        <div id="project-search" hidden>
+          <h1>Search local history</h1>
+          <input type="search" id="project-query" aria-label="Search local history" maxlength="250"
+            placeholder="Search Claude, Codex and CoS…" autocomplete="off" spellcheck="false">
+          <p class="project-note" id="project-search-status" role="status"></p>
+          <ul id="project-matches" aria-label="Matching messages"></ul>
+        </div>
+        <article class="project-reader" id="project-reader" hidden>
+          <button type="button" class="btn" id="project-back">← Back</button>
+          <h1 id="project-reader-title"></h1>
+          <p class="project-note" id="project-reader-status" role="status"></p>
+          <div id="project-reader-body"></div>
+        </article>
+      </div>
+    </main>
     <main class="tasks scroll" id="tasks" aria-label="Tasks" hidden>
       <div class="tasks-content">
         <form class="task-composer" id="task-form">

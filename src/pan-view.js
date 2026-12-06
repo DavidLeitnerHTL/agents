@@ -1,7 +1,7 @@
 import { DEFAULT_PAN, clampPan, glideStep, sanitizePan, zoomAt } from './pan.js';
 
 const STORAGE_KEY = 'agents.pan';
-const INTERACTIVE = 'button, a[href], input, select, textarea, label, summary, [contenteditable], [tabindex], [role="button"], [role="link"], .row, .run, .item, .run-summary, .run-file pre';
+const INTERACTIVE = 'button, a[href], input, select, textarea, label, summary, [contenteditable], [tabindex], [role="button"], [role="link"], .row, .run, .item, .run-summary, .run-file pre, .project-row, .project-reader pre';
 const isEmpty = target => !target.closest(INTERACTIVE);
 const sizeOf = element => ({ width: element.clientWidth, height: element.clientHeight });
 

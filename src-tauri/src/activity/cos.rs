@@ -10,9 +10,9 @@ use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::time::{Duration as Timeout, Instant, SystemTime};
 
-pub(super) struct Profile {
-    pub(super) name: &'static str,
-    pub(super) dir: PathBuf,
+pub(crate) struct Profile {
+    pub(crate) name: &'static str,
+    pub(crate) dir: PathBuf,
     pub(super) debug_port: Option<u16>,
 }
 
@@ -509,14 +509,26 @@ fn connection(
 pub(super) fn focus(profile: &Profile, session: Option<&str>) -> std::result::Result<(), String> {
     let api = Api::new(&profile.dir).ok_or("CoS is unavailable")?;
     api.health().ok_or("CoS is unavailable")?;
-    if let Some(id) = session.filter(|id| safe_id(id)) {
-        let expression =
-            format!("window.api.openSessionChat('{id}').then(r => r.ok && r.data === true)");
-        if debug_eval(profile, &expression).and_then(|value| value.as_bool()) == Some(true) {
-            return Ok(());
-        }
+    if session.is_some_and(|id| reveal_session(profile, id)) {
+        return Ok(());
     }
     focus_window(api.pid)
+}
+
+pub(crate) fn open_session(profile: &Profile, id: &str) -> std::result::Result<(), String> {
+    let api = Api::new(&profile.dir).ok_or("Open the matching CoS profile and try again.")?;
+    api.health().ok_or("Open the matching CoS profile and try again.")?;
+    reveal_session(profile, id)
+        .then_some(())
+        .ok_or_else(|| "CoS could not open this chat in its configured browser.".into())
+}
+
+fn reveal_session(profile: &Profile, id: &str) -> bool {
+    if !safe_id(id) {
+        return false;
+    }
+    let expression = format!("window.api.openSessionChat('{id}').then(r => r.ok && r.data === true)");
+    debug_eval(profile, &expression).and_then(|value| value.as_bool()) == Some(true)
 }
 
 #[cfg(windows)]

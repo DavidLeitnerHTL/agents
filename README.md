@@ -45,6 +45,18 @@ finds before Orchestra prunes them in `%LOCALAPPDATA%\Agents\runs`.
 Open **Runs → Routing** and choose a range to see recorded slot switches, fallbacks and median
 successful-run times grouped by final provider and account. A fallback's duration covers the whole run.
 
+Open **Projects → Desk** and choose a folder to see its recent Claude, Codex and CoS sessions,
+active runs and Orchestra handoffs. **Pin** keeps an item at the top for that folder.
+**Continue** opens a CLI session in Windows Terminal in its recorded folder, or opens the
+chat in its recorded CoS profile. A running Claude session can be focused via V-Notch.
+CoS needs its matching profile running with the control API and renderer debugger available.
+Choose **No folder** for sessions and handoffs without a recorded folder.
+
+Use **Projects → Search** to find prompts and answers across providers. Results appear as you type
+while Agents indexes new history in the background. **Read** shows the matching passage in Agents.
+**Continue** opens the original session when it is available.
+Agents keeps the search index and pins in `%LOCALAPPDATA%\Agents\projects`.
+
 The Tokens tab reads local Claude and Codex transcripts in the background and stores their usage in
 `%LOCALAPPDATA%\Agents\usage` so imported history survives transcript cleanup. CoS tool-session and visible-text
 estimates appear separately from the recorded totals. Source coverage shows the dates available to the ledger.
