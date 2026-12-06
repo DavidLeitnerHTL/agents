@@ -28,8 +28,8 @@ const WINDOW_STATE: StateFlags =
     StateFlags::POSITION.union(StateFlags::SIZE).union(StateFlags::MAXIMIZED);
 
 #[tauri::command]
-fn get_live(store: tauri::State<'_, Arc<live::Store>>) -> live::Feed {
-    store.0.lock().unwrap().clone()
+async fn get_live(store: tauri::State<'_, Arc<live::Store>>) -> Result<live::Feed, String> {
+    Ok(store.0.lock().unwrap().clone())
 }
 
 #[tauri::command]

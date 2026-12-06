@@ -203,10 +203,10 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
   viewport.addEventListener('dblclick', e => { if (emptyClicks >= 2 && isEmpty(e.target)) reset(true); });
   recenter.addEventListener('click', e => reset(e.detail > 0));
 
-  stage.addEventListener('focusin', e => {
-    if (!bounds || !e.target.matches('.node:focus-visible')) return;
+  function reveal(target) {
+    if (!bounds || !target) return;
     const board = viewport.getBoundingClientRect();
-    const node = e.target.getBoundingClientRect();
+    const node = target.getBoundingClientRect();
     const inspectorWidth = viewport.querySelector('.inspector.open')?.offsetWidth ?? 0;
     const inset = 4;
     const dx = Math.max(board.left + inset - node.left, Math.min(0, board.right - inspectorWidth - inset - node.right));
@@ -216,6 +216,10 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
       move(dx, dy);
       scheduleSave();
     }
+  }
+
+  stage.addEventListener('focusin', e => {
+    if (e.target.matches('.node:focus-visible')) reveal(e.target);
   });
 
   viewport.addEventListener('wheel', e => {
@@ -294,13 +298,15 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
   }
 
   const mutations = new MutationObserver(records => {
-    if (records.some(record => !record.target.closest?.('svg'))) scheduleRefresh();
+    if (records.some(record => record.type === 'attributes' ||
+      [...record.addedNodes, ...record.removedNodes].some(node => node.nodeType === Node.ELEMENT_NODE))) scheduleRefresh();
   });
   mutations.observe(stage, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'open'] });
   addEventListener('resize', scheduleRefresh);
   addEventListener('pagehide', save);
 
   return {
+    reveal,
     setActive(next) {
       if (active === next) return;
       if (!next) {

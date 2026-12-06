@@ -15,6 +15,7 @@ dependencies = [
  "chrono",
  "memchr",
  "notify",
+ "regex",
  "rusqlite",
  "serde",
  "serde_json",

@@ -30,9 +30,49 @@ test('active chats occupy provider groups and retain distinct keys even on the s
       assert.match(inspector, new RegExp(`data-action="stop" data-id="${card.job.id}"`));
       if (card.kind === 'cos') assert.match(inspector, new RegExp(`data-follow-up="${card.job.id}"`));
     }
+    assert.equal((html.match(/<button type="button" class="node worker/g) ?? []).length, count);
     assert.match(html, /data-node="supervisor"/);
     assert.doesNotMatch(html, /data-node="(?:codex|cos)[AB]"/);
   }
+});
+
+test('live Orchestra workers stay visible when V-Notch is missing or stale', () => {
+  const [job] = workers(1);
+  for (const snapshot of [null, fixture('busy')]) {
+    const vm = viewModel(snapshot, now + 46_000, 'hour', { active: [job] });
+    assert.equal(vm.stale, true);
+    assert.equal(vm.header.running, 1);
+    assert.equal(vm.header.waiting, 0);
+    assert.deepEqual(vm.groups.flatMap(group => group.chats.map(chat => chat.job.id)), [job.id]);
+    assert.match(boardHtml(vm), /Same chat title/);
+  }
+});
+
+test('the same log entry keeps one lane after Orchestra adds a worker ID', () => {
+  const snapshot = fixture('quiet');
+  const [job] = workers(1);
+  const endedAt = new Date(now - 1000).toISOString();
+  const published = { ...job, id: 'log-201', title: 'Review [email hidden]', endedAt, outcome: 'ok' };
+  const receipt = { ...published, id: job.id, logId: `log:201:${endedAt}`,
+    startedAt: new Date(now - 90_000).toISOString() };
+  snapshot.runsToday = { codexA: [published] };
+  const vm = viewModel(snapshot, now, 'hour', { active: [job], completed: [receipt] });
+  assert.deepEqual(vm.timeline.rows.slice(1).map(row => row.key), [`worker:${job.id}`]);
+  assert.equal(vm.groups.length, 0);
+});
+
+test('expired snapshot limits yield to the reported current window', () => {
+  const snapshot = fixture('quiet');
+  const resetsAt = new Date(now - 1000).toISOString();
+  snapshot.limits = { codexA: { fiveHour: 100, resetsAt } };
+  snapshot.agents.codexA = { state: 'limited', limitedUntil: resetsAt };
+  const vm = viewModel(snapshot, now, 'hour', { accounts: {
+    codexA: { kind: 'codex', account: 'A', fiveHour: 0 },
+  } });
+  const account = vm.accounts.find(account => account.key === 'codexA');
+  assert.equal(account.limit.pct, 0);
+  assert.equal(account.limited, false);
+  assert.equal(account.limitedUntil, null);
 });
 
 test('snapshot supplies the existing card metadata and one entry per matching worker', () => {

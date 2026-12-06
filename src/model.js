@@ -42,25 +42,26 @@ function limitOf(l) {
 }
 
 export function viewModel(snapshot, nowMs, range = 'hour', orchestra) {
-  if (!snapshot) return { stale: true, header: { running: 0, waiting: 0 }, nodes: null, accounts: [],
-    timeline: timeline({}, [], [], nowMs, range) };
-  const stale = nowMs - ms(snapshot.updatedAt) > STALE_MS;
+  const hasSnapshot = Boolean(snapshot);
+  snapshot ??= {};
+  const stale = !(nowMs - ms(snapshot.updatedAt) <= STALE_MS);
   const limits = snapshot.limits ?? {};
-  const { chats, groups, accounts, finished } = liveChats(snapshot, orchestra);
+  const { chats, groups, accounts, finished } = liveChats(snapshot, orchestra, nowMs, stale);
   const sessions = (snapshot.claude ?? []).map(s => ({ ...s, chips: [s.model, s.effort].filter(Boolean) }));
   const findings = snapshot.supervisor?.findingsToday;
-  const nodes = {
+  const nodes = hasSnapshot ? {
     claude: { key: 'claude', name: 'Claude', kind: 'claude', limit: limitOf(limits.claude), sessions,
       value: limits.claude ? `${Math.round(limits.claude.fiveHour)} %` : '' },
     supervisor: { key: 'supervisor', name: 'Supervisor', kind: 'supervisor',
       findingsToday: Number.isSafeInteger(findings) && findings >= 0 ? findings : 0,
       open: snapshot.supervisor?.open ?? [] },
-  };
+  } : {};
   for (const chat of chats) nodes[chat.key] = chat;
-  const running = sessions.filter(s => s.state === 'run').length + chats.length;
-  const waiting = sessions.filter(s => s.state === 'wait').length;
+  const running = (stale ? 0 : sessions.filter(s => s.state === 'run').length) + chats.length;
+  const waiting = stale ? 0 : sessions.filter(s => s.state === 'wait').length;
   return { stale, header: { running, waiting }, nodes, groups,
-    accounts: accounts.map(account => ({ ...account, limit: Number.isFinite(account.limit?.fiveHour)
+    accounts: (hasSnapshot || orchestra?.active?.length || Object.keys(orchestra?.accounts ?? {}).length ? accounts : [])
+      .map(account => ({ ...account, limit: Number.isFinite(account.limit?.fiveHour)
       ? { pct: Math.round(account.limit.fiveHour), tone: tone(account.limit.fiveHour) } : null })),
     timeline: timeline(snapshot, chats, finished, nowMs, range), nowMs };
 }

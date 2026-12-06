@@ -18,6 +18,8 @@ use tauri::{AppHandle, Emitter};
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Receipt {
     pub(crate) id: String,
+    #[serde(skip)]
+    pub(crate) log_id: Option<String>,
     pub(crate) title: String,
     pub(crate) project: String,
     pub(crate) folder: Option<String>,
@@ -53,6 +55,7 @@ impl Receipt {
         };
         Some(Self {
             id,
+            log_id: None,
             title: text("title").unwrap_or("Orchestra worker").into(),
             project: text("project").unwrap_or_default().into(),
             folder: done.then(|| text("dir").map(str::to_owned)).flatten(),
@@ -116,7 +119,7 @@ fn merge(mut log: Vec<Receipt>, done: impl IntoIterator<Item = Receipt>) -> Vec<
     drop(groups);
     for (index, worker) in paired {
         let row = &mut log[index];
-        row.id = worker.id;
+        row.log_id = Some(std::mem::replace(&mut row.id, worker.id));
         row.folder = worker.folder;
         row.summary = worker.summary;
         row.model = row.model.take().or(worker.model);

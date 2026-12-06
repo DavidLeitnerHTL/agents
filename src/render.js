@@ -1,5 +1,5 @@
 // HTML builders for the window. Strings only, so node can test them.
-import { clock, timeLabel } from './model.js';
+import { clock, elapsed, timeLabel } from './model.js';
 import { MAX_TIMELINE_ROWS } from './live.js';
 
 export const COLORS = { claude: '#e6c88f', codex: '#8fa9c4', cos: '#a19bd2', supervisor: '#9dbdb1', wait: '#d6b07e', alert: '#d2857e', ok: '#9dbdb1' };
@@ -15,10 +15,10 @@ export const glyph = {
 
 const timeSpan = (item, nowMs, showElapsed = false) => {
   const t = timeLabel(item, nowMs, showElapsed);
-  return `<span class="time tone-${t.tone}" data-time data-state="${esc(item.state)}" data-start="${esc(item.startedAt)}" data-last="${esc(item.lastToolAt ?? '')}"${showElapsed ? ' data-elapsed' : ''}>${esc(t.text)}</span>`;
+  return `<span class="time tone-${t.tone}" data-time="${esc(item.id)}" data-state="${esc(item.state)}" data-start="${esc(item.startedAt)}"${showElapsed ? ' data-elapsed' : ''}>${esc(t.text)}</span>`;
 };
 const title = text => `<div class="title" title="${esc(text)}">${esc(text)}</div>`;
-const meta = (text, item, now, showElapsed) => `<div class="meta"><span title="${esc(text)}">${esc(text)}</span>${timeSpan(item, now, showElapsed)}</div>`;
+const meta = (text, item, now, showElapsed) => `<span class="meta"><span title="${esc(text)}">${esc(text)}</span>${timeSpan(item, now, showElapsed)}</span>`;
 const accountTag = (account, short = false) =>
   `<span class="account-chip ${account.kind}" title="${esc(account.name)}">${esc(short ? account.chip : account.name)}</span>`;
 
@@ -47,11 +47,11 @@ function workerNode(n, vm) {
   const { job } = n;
   const round = job.round ? `round ${job.round}${job.of ? `/${job.of}` : ''}` : '';
   const model = [...n.chips, round].filter(Boolean).join(' · ');
-  return `<div class="node worker ${n.kind}" role="button" tabindex="0" aria-controls="inspector" aria-pressed="false"
+  return `<button type="button" class="node worker ${n.kind}" aria-controls="inspector" aria-pressed="false"
     data-node="${esc(n.key)}" data-motion-row="${esc(n.key)}" style="--accent:${color}">
-    <div class="head">${title(job.title)}${accountTag(n.account, true)}</div>
+    <span class="head"><span class="title" title="${esc(job.title)}">${esc(job.title)}</span>${accountTag(n.account, true)}</span>
     ${meta(job.project, job, vm.nowMs, true)}
-    ${model ? `<div class="worker-model" title="${esc(model)}">${esc(model)}</div>` : ''}</div>`;
+    ${model ? `<span class="worker-model" title="${esc(model)}">${esc(model)}</span>` : ''}</button>`;
 }
 
 function supervisorNode(n) {
@@ -66,7 +66,7 @@ export function boardHtml(vm) {
   const groups = vm.groups.map(group => `<section class="worker-group" aria-labelledby="group-${group.kind}">
     <h2 id="group-${group.kind}">${glyph[group.kind](COLORS[group.kind], 14)}${group.name}</h2>
     <div class="worker-grid">${group.chats.map(chat => workerNode(chat, vm)).join('')}</div></section>`).join('');
-  return `<div class="live-anchors">${claudeNode(n.claude, vm)}${supervisorNode(n.supervisor)}</div>` +
+  return (n.claude ? `<div class="live-anchors">${claudeNode(n.claude, vm)}${supervisorNode(n.supervisor)}</div>` : '') +
     (groups ? `<div class="live-groups">${groups}</div>` : '');
 }
 
@@ -80,10 +80,10 @@ export function accountsHtml(vm) {
 }
 
 export function headerHtml(vm) {
-  if (vm.stale) return `<span class="state"><i style="background:#61666e"></i>Waiting for V-Notch</span>`;
   const { running, waiting } = vm.header;
-  if (!running && !waiting) return `<span class="state"><i style="background:#61666e"></i>Nothing running</span>`;
-  return (running ? `<span class="state"><i style="background:${COLORS.ok}"></i><span><span class="num" data-metric="running" data-value="${running}">${running}</span> running</span></span>` : '') +
+  const idle = vm.stale ? 'Waiting for V-Notch' : !running && !waiting ? 'Nothing running' : '';
+  return (idle ? `<span class="state"><i style="background:#61666e"></i>${idle}</span>` : '') +
+    (running ? `<span class="state"><i style="background:${COLORS.ok}"></i><span><span class="num" data-metric="running" data-value="${running}">${running}</span> running</span></span>` : '') +
     (waiting ? `<span class="state"><i style="background:${COLORS.wait}"></i><span><span class="num" data-metric="waiting" data-value="${waiting}">${waiting}</span> waiting for you</span></span>` : '');
 }
 
@@ -92,7 +92,9 @@ export function timelineHtml(vm, expanded = false) {
   const width = toMs - fromMs;
   const span = (s, kind) => {
     const color = s.outcome === 'crashed' || s.outcome === 'failed' ? COLORS.alert : COLORS[kind];
-    return `<i class="${s.outcome === 'run' ? 'now' : ''}" style="left:${((s.fromMs - fromMs) / width * 100).toFixed(3)}%;width:${Math.max(0.4, (s.toMs - s.fromMs) / width * 100).toFixed(3)}%;background:${color};color:${color}"></i>`;
+    const outcome = { run: 'Running', ok: 'Completed', failed: 'Failed', crashed: 'Crashed' }[s.outcome];
+    const label = `${outcome}, ${clock(s.fromMs)}–${clock(s.toMs)} (${elapsed(new Date(s.fromMs).toISOString(), s.toMs)})`;
+    return `<i class="${s.outcome === 'run' ? 'now' : ''}" role="img" aria-label="${esc(label)}" title="${esc(label)}" style="left:${((s.fromMs - fromMs) / width * 100).toFixed(3)}%;width:${Math.max(0.4, (s.toMs - s.fromMs) / width * 100).toFixed(3)}%;background:${color};color:${color}"></i>`;
   };
   const ticks = [0, 1, 2, 3].map(i => `<span>${clock(new Date(fromMs + width * i / 4).toISOString())}</span>`).join('') + '<span>now</span>';
   const visible = expanded ? rows : rows.slice(0, MAX_TIMELINE_ROWS);

@@ -3,8 +3,9 @@
 A calm live view of the AI agents on this PC: Claude sessions, the Codex accounts, the ChatGPT stand-ins (CoS) and the
 reviewer, with the usage limit of every account.
 
-The Live tab shows what [V-Notch](https://github.com/DavidLeitnerHTL/V-Notch) publishes in `%LOCALAPPDATA%\V-Notch\agents.json` and sends actions (focus, open the
-transcript, stop) back to V-Notch's loopback server. Without V-Notch running, Live waits.
+Live combines the [V-Notch](https://github.com/DavidLeitnerHTL/V-Notch) snapshot at `%LOCALAPPDATA%\V-Notch\agents.json`
+with Orchestra's worker records and shows one card per running worker. Orchestra cards stay visible while the
+snapshot is unavailable. Focus, transcript, and stop use V-Notch's loopback server and require a current snapshot.
 
 Select **Needs You → Now** for Claude prompts, CoS approvals and errors, and Orchestra failures and
 supervisor findings. Use the action on a row to return to the session or open the worker's details.
@@ -42,7 +43,7 @@ Orchestra's account ranking and model resolution. CoS reserves its slot and sele
 launch. Codex enforces read-only access with its sandbox. CoS receives read-only access as an
 instruction.
 
-Tasks run in the background through Orchestra and appear in **Live** when V-Notch publishes them.
+Tasks run in the background through Orchestra and appear in **Live** while running.
 **Started here** shows the route in use and the final route reported by Orchestra, including a
 Codex slot switch or a CoS fallback when reported. **Presets** saves the current folder, access,
 effort, and title template. Templates can use `{project}` and `{task}`, which use the folder name and

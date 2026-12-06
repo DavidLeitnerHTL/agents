@@ -5,13 +5,16 @@ use crate::activity::{
 use crate::projects::{folder_key, sources};
 use crate::runs::Receipt;
 use chrono::{DateTime, Duration, Local, Utc};
+use regex::Regex;
 use serde::Serialize;
 use serde_json::Value;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration as Interval, Instant};
 
 #[derive(Clone, Default, PartialEq, Serialize)]
 pub(crate) struct Feed {
@@ -41,7 +44,12 @@ struct Account {
 
 #[derive(Default)]
 pub(crate) struct Reader {
-    transcripts: HashMap<String, PathBuf>,
+    transcripts: HashMap<String, Transcript>,
+}
+
+enum Transcript {
+    Found(PathBuf),
+    RetryAt(Instant),
 }
 
 fn route(provider: &str, account: Option<&str>, primary: &str) -> Option<(&'static str, String)> {
@@ -57,6 +65,14 @@ fn review(title: &str) -> bool {
     title.to_lowercase().starts_with("wächter:")
 }
 
+fn display(value: &str) -> Cow<'_, str> {
+    static EMAIL: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"[\p{L}\p{N}.!#$%&'*+/=?^_{}|~-]+@[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?(?:\.[\p{L}\p{N}](?:[\p{L}\p{N}-]*[\p{L}\p{N}])?)+")
+            .expect("valid email pattern")
+    });
+    EMAIL.replace_all(value, "[email hidden]")
+}
+
 fn future(value: &Value, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     DateTime::from_timestamp_millis(sources::time(value)).filter(|at| *at > now)
 }
@@ -70,7 +86,10 @@ fn codex_account(name: &str, usage: &Value, exhausted: &Value, now: DateTime<Utc
     Account {
         kind: "codex",
         account: name.into(),
-        five_hour: usage["fiveHour"]["used"].as_f64(),
+        five_hour: usage["fiveHour"]["used"].as_f64().filter(|_| {
+            let reset = &usage["fiveHour"]["resetsAt"];
+            reset.is_null() || future(reset, now).is_some()
+        }),
         limited_until: active_resets
             .chain(future(&usage["blocked"], now))
             .chain(future(exhausted, now))
@@ -147,7 +166,8 @@ fn completion(row: &Receipt, primary: &str, now: DateTime<Utc>) -> Option<Value>
     }
     Some(serde_json::json!({
         "id": row.id.strip_prefix("done:").unwrap_or(&row.id),
-        "title": row.title, "project": row.project, "kind": kind, "account": account,
+        "logId": row.log_id,
+        "title": display(&row.title), "project": display(&row.project), "kind": kind, "account": display(&account),
         "startedAt": start, "endedAt": row.ended_at, "outcome": outcome
     }))
 }
@@ -214,8 +234,9 @@ impl Reader {
                 self.codex_activity(id, path, &row, started)
             };
             active.insert(id.to_string(), serde_json::json!({
-                "id": id, "kind": kind, "account": account, "title": title, "project": row["project"],
-                "model": row["model"], "effort": row["effort"], "startedAt": started,
+                "id": id, "kind": kind, "account": display(&account), "title": display(title),
+                "project": row["project"].as_str().map(display), "model": row["model"].as_str().map(display),
+                "effort": row["effort"].as_str().map(display), "startedAt": started,
                 "lastToolAt": activity.filter(|at| *at >= started),
                 "round": row["rounds"].as_u64().filter(|round| *round > 0),
             }));
@@ -242,13 +263,24 @@ impl Reader {
         row: &Value,
         started: DateTime<Utc>,
     ) -> Option<DateTime<Utc>> {
-        if let Some(at) = self.transcripts.get(id).and_then(|path| modified(path)) {
-            return Some(at);
+        let now = Instant::now();
+        match self.transcripts.get(id) {
+            Some(Transcript::RetryAt(at)) if *at > now => return None,
+            Some(Transcript::Found(path)) => {
+                if let Some(at) = modified(path) {
+                    return Some(at);
+                }
+            }
+            _ => {}
         }
-        let path = match_transcript(home, sources::string(row, "dir"), started)?;
-        let at = modified(&path);
-        self.transcripts.insert(id.into(), path);
-        at
+        if let Some(path) = match_transcript(home, sources::string(row, "dir"), started) {
+            let at = modified(&path);
+            self.transcripts.insert(id.into(), Transcript::Found(path));
+            return at;
+        }
+        self.transcripts
+            .insert(id.into(), Transcript::RetryAt(now + Interval::from_secs(30)));
+        None
     }
 }
 
@@ -283,7 +315,8 @@ fn match_transcript(home: &Path, cwd: &str, started: DateTime<Utc>) -> Option<Pa
         })
         .filter_map(|entry| {
             let path = entry.path();
-            if !path.file_name()?.to_str()?.starts_with("rollout-")
+            if !entry.file_type().ok()?.is_file()
+                || !path.file_name()?.to_str()?.starts_with("rollout-")
                 || path.extension()? != "jsonl"
                 || modified(&path)? < early
             {
@@ -320,6 +353,23 @@ fn match_transcript(home: &Path, cwd: &str, started: DateTime<Utc>) -> Option<Pa
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn orchestra_labels_hide_email_addresses_like_the_snapshot() {
+        assert_eq!(
+            display("Review demo+test@example.invalid"),
+            "Review [email hidden]"
+        );
+    }
+
+    #[test]
+    fn an_expired_cached_window_does_not_report_current_usage() {
+        let now = "2026-01-03T11:00:00Z".parse().unwrap();
+        let row = json!({"fiveHour": {"used": 100, "resetsAt": "2026-01-03T10:00:00Z"}});
+        let account = codex_account("C", &row, &Value::Null, now);
+        assert_eq!(account.five_hour, None);
+        assert_eq!(account.limited_until, None);
+    }
 
     #[test]
     fn account_limits_use_the_later_active_reset_and_keep_free_usage() {

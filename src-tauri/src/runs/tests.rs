@@ -64,6 +64,7 @@ fn preserves_finished_worker_details_after_orchestra_prunes_them() {
     index.refresh(&source, Some(&archive)).unwrap();
     assert_eq!(index.rows.len(), 1);
     assert_eq!(index.rows[0].id, receipt_id);
+    assert!(index.rows[0].log_id.as_deref().is_some_and(|id| id.starts_with("log:0:")));
     assert_eq!(index.rows[0].summary.as_deref(), Some("Reviewed the docs."));
     assert_eq!(index.rows[0].duration_sec, Some(40.0));
 }

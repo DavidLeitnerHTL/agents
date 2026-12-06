@@ -21,6 +21,8 @@ const projects = connectProjects(tauri ? (command, args) => tauri.core.invoke(co
     state.selected = node === 'worker' ? workerKey(id) : node;
     state.error = null;
     setView('live');
+    panView.reveal(liveNode(state.selected));
+    ($('inspector').querySelector('.open [data-close]') ?? $('viewport')).focus({ preventScroll: true });
   },
   review(id, title, folder) {
     setView('runs');
@@ -39,6 +41,7 @@ const state = {
   activity: null, activitySection: 'now', activityDay: null, activityEvents: null, activityDayError: false,
 };
 let boardKey, inspectorKey, currentHeader, currentAccounts, currentTimeline;
+let liveActivity = new Map();
 let usageRequest = 0;
 let exportingUsage = false;
 let activityRequest = 0;
@@ -56,6 +59,7 @@ let activityMarkup;
 const currentNeeds = () => visibleNeeds(state.activity?.needs ?? [], dismissedNeeds, Date.now());
 
 const vmNow = () => viewModel(state.snapshot, Date.now(), state.range, state.orchestra ?? undefined);
+const layoutKey = (key, value) => key === 'lastToolAt' ? undefined : value;
 const liveNode = key => [...$('cols').querySelectorAll('[data-node]:not(.motion-exit)')]
   .find(node => node.dataset.node === key);
 
@@ -63,7 +67,11 @@ function render() {
   if (state.view !== 'live') return;
   const vm = vmNow();
   document.body.classList.toggle('is-stale', vm.stale);
-  $('stale').hidden = !vm.stale;
+  const unavailable = vm.stale && !vm.groups.length;
+  $('stale').hidden = !unavailable;
+  const cols = $('cols');
+  if (unavailable && cols.contains(document.activeElement)) $('viewport').focus({ preventScroll: true });
+  cols.inert = unavailable;
   const header = headerHtml(vm);
   if (header !== currentHeader) replaceContent($('header'), currentHeader = header);
   renderTimeline(vm);
@@ -76,11 +84,15 @@ function render() {
     if (focused) [...strip.children].find(chip => chip.dataset.liveAccount === focused)?.focus({ preventScroll: true });
   }
   state.wasStale = vm.stale;
-  const nextBoard = JSON.stringify(vm.nodes);
-  if (vm.nodes && nextBoard !== boardKey) {
+  liveActivity = new Map([
+    ...(vm.nodes.claude?.sessions ?? []).map(item => [item.id, item.lastToolAt]),
+    ...vm.groups.flatMap(group => group.chats.map(({ job }) => [job.id, job.lastToolAt])),
+  ]);
+  const nextBoard = JSON.stringify(vm.nodes, layoutKey);
+  if (nextBoard !== boardKey) {
     boardKey = nextBoard;
     const focused = document.activeElement?.closest('.node')?.dataset.node;
-    replaceContent($('cols'), boardHtml(vm));
+    replaceContent(cols, boardHtml(vm));
     if (focused) (liveNode(focused) ?? $('viewport')).focus({ preventScroll: true });
   }
   syncSelection(vm);
@@ -116,7 +128,7 @@ function renderInspector(vm = vmNow()) {
     inspectorKey = undefined;
     return;
   }
-  const nextKey = JSON.stringify([vm.nodes[state.selected], state.error, vm.stale]);
+  const nextKey = JSON.stringify([vm.nodes[state.selected], state.error, vm.stale], layoutKey);
   if (inspectorKey === nextKey) return;
   inspectorKey = nextKey;
   const focused = panel.contains(document.activeElement) ? document.activeElement.dataset : null;
@@ -159,9 +171,9 @@ function tick() {
   if (state.view === 'activity' && state.activitySection === 'now' && Date.now() >= needExpiry) renderActivity();
   if (state.view !== 'live') return;
   const now = Date.now();
-  if (state.snapshot && (now - Date.parse(state.snapshot.updatedAt) > 45_000) !== state.wasStale) return render();
+  if ((!(now - Date.parse(state.snapshot?.updatedAt) <= 45_000)) !== state.wasStale) return render();
   for (const el of document.querySelectorAll('#cols [data-time], #inspector.open [data-time]')) {
-    const t = timeLabel({ state: el.dataset.state, startedAt: el.dataset.start, lastToolAt: el.dataset.last || null },
+    const t = timeLabel({ state: el.dataset.state, startedAt: el.dataset.start, lastToolAt: liveActivity.get(el.dataset.time) },
       now, el.hasAttribute('data-elapsed'));
     if (el.textContent !== t.text) {
       updateTimer(el, t.text, !state.wasStale && /^\d/.test(t.text));
@@ -206,7 +218,7 @@ async function runAction(button) {
 $('cols').addEventListener('click', e => { const n = e.target.closest('.node'); if (n) select(n.dataset.node, e.detail > 0); });
 $('cols').addEventListener('keydown', e => {
   const n = e.target.closest('.node');
-  if (n && (e.key === 'Enter' || e.key === ' ')) {
+  if (n?.matches('[role="button"]') && (e.key === 'Enter' || e.key === ' ')) {
     e.preventDefault();
     if (!e.repeat) select(n.dataset.node);
   }
