@@ -1,5 +1,5 @@
 use super::{orchestra, read_json, tail};
-use chrono::Utc;
+use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::{self, File};
@@ -42,6 +42,7 @@ impl ChatWorker {
 pub(super) struct FollowUp {
     worker: ChatWorker,
     text: String,
+    queue_id: String,
     at: i64,
     status: &'static str,
     worker_record: Value,
@@ -79,29 +80,30 @@ pub(super) fn enqueue(
     let worker = ChatWorker::from_record(&row)
         .filter(|worker| worker.id == id)
         .ok_or("Choose a running CoS worker.")?;
-    let queue = row["queue"]
-        .as_str()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| state.join("chat-queue").join(format!("{id}.jsonl")));
-    let before = read_queue(&queue)
-        .map_err(|error| format!("Could not read the worker's queue: {error}"))?;
-    if before.iter().any(|entry| entry.text == text)
-        || messages.iter().any(|message| {
-            message.worker.id == id
-                && message.text == text
-                && matches!(message.status, "queued" | "checking")
-        })
-    {
+    let queue = state.join("chat-queue").join(format!("{id}.jsonl"));
+    if messages.iter().any(|message| {
+        message.worker.id == id
+            && message.text == text
+            && matches!(message.status, "queued" | "checking")
+    }) {
         return Err("That correction is already queued for this worker.".into());
     }
     fs::create_dir_all(root).map_err(|error| error.to_string())?;
     let mut file = tempfile::NamedTempFile::new_in(root).map_err(|error| error.to_string())?;
     file.write_all(text.as_bytes())
         .map_err(|error| error.to_string())?;
-    let at = Utc::now().timestamp_millis();
-    let output = orchestra::node()
-        .arg(orchestra::scripts()?.join("chat-queue.mjs"))
-        .args(["add", "--worker", id, "--file"])
+    let output = orchestra::node()?
+        .args([
+            "--input-type=module",
+            "--eval",
+            concat!(include_str!("queue.mjs"), "\nawait main(...process.argv.slice(1));"),
+            "--",
+        ])
+        .arg(orchestra::scripts()?)
+        .arg(state)
+        .arg(id)
+        .arg(row["pid"].to_string())
+        .arg(row["startedAt"].as_str().ok_or("Missing worker start time.")?)
         .arg(file.path())
         .output()
         .map_err(|error| format!("Could not open Orchestra's follow-up queue: {error}"))?;
@@ -111,27 +113,18 @@ pub(super) fn enqueue(
             String::from_utf8_lossy(&output.stderr).trim()
         ));
     }
-    let after = read_queue(&queue).ok();
-    let indexed = after.as_ref().and_then(|rows| {
-        let i = rows
-            .iter()
-            .position(|row| row.text == text && row.at.timestamp_millis() >= at)?;
-        Some(&rows[..i])
-    });
-    let previous = indexed
-        .unwrap_or(&before)
-        .iter()
-        .map(|row| row.text.clone())
-        .collect();
+    let queued: Queued = serde_json::from_slice(&output.stdout)
+        .map_err(|_| "Orchestra queued the correction, but returned no delivery record.")?;
     messages.push(FollowUp {
         worker,
         text,
-        at,
+        queue_id: queued.id,
+        at: queued.at.timestamp_millis(),
         status: "queued",
         worker_record: row,
         cursor: Journal::default(),
         queue,
-        previous,
+        previous: queued.previous,
     });
     Ok(())
 }
@@ -157,20 +150,19 @@ pub(super) fn update(
         ) {
             message.worker_record = row;
         }
-        if let Some(file) = journal_path(&message.worker_record) {
-            if message
-                .cursor
-                .confirmation(&file, &message.previous, &message.text, message.at)
-            {
-                message.status = "delivered";
-                continue;
-            }
+        let in_queue = read_queue(&message.queue)
+            .ok()
+            .map(|queue| queue.iter().any(|row| row.id == message.queue_id));
+        if in_queue == Some(false)
+            && journal_path(&message.worker_record).is_some_and(|file| {
+                message
+                    .cursor
+                    .confirmation(&file, &message.previous, &message.text, message.at)
+            })
+        {
+            message.status = "delivered";
+            continue;
         }
-        let in_queue = read_queue(&message.queue).ok().map(|queue| {
-            queue
-                .iter()
-                .any(|row| row.text == message.text && row.at.timestamp_millis() >= message.at)
-        });
         message.status = match (
             in_queue,
             active.is_some() || orchestra::live(&message.worker_record),
@@ -201,9 +193,15 @@ pub(super) fn update(
 }
 
 #[derive(Deserialize)]
+struct Queued {
+    id: String,
+    at: DateTime<Utc>,
+    previous: Vec<String>,
+}
+
+#[derive(Deserialize)]
 struct QueueEntry {
-    at: chrono::DateTime<Utc>,
-    text: String,
+    id: String,
 }
 
 fn read_queue(queue: &Path) -> std::io::Result<Vec<QueueEntry>> {

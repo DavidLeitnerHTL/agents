@@ -15,7 +15,13 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 #[derive(Default)]
-pub(crate) struct Store(Arc<Mutex<Vec<followup::FollowUp>>>);
+pub(crate) struct Store(Arc<Mutex<State>>);
+
+#[derive(Default)]
+struct State {
+    messages: Vec<followup::FollowUp>,
+    runs: orchestra::Runs,
+}
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -38,7 +44,7 @@ impl Effort {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Route {
     provider: String,
@@ -402,8 +408,8 @@ pub(crate) async fn task_launch(
             return Err("Enter a task up to 48,000 characters.".into());
         }
         let root = root()?;
-        let _lock = gate.lock().unwrap();
-        let id = orchestra::launch(&root.join("runs"), &task, title, prompt)?;
+        let mut state = gate.lock().unwrap();
+        let id = orchestra::launch(&root.join("runs"), &mut state.runs, &task, title, prompt)?;
         let path = root.join("settings.json");
         if let Ok(mut settings) = Settings::read(&path) {
             settings.remember(task.folder);
@@ -426,10 +432,10 @@ pub(crate) struct Status {
 
 #[tauri::command]
 pub(crate) async fn task_status(store: tauri::State<'_, Store>) -> Result<Status, String> {
-    let messages = store.0.clone();
+    let task_state = store.0.clone();
     blocking(move || {
         let state = orchestra_dir();
-        let mut messages = messages.lock().unwrap();
+        let mut task_state = task_state.lock().unwrap();
         let live: Vec<_> = orchestra::worker_records(&state.join("workers"))
             .filter(orchestra::live)
             .collect();
@@ -437,8 +443,8 @@ pub(crate) async fn task_status(store: tauri::State<'_, Store>) -> Result<Status
             .iter()
             .filter_map(followup::ChatWorker::from_record)
             .collect();
-        let runs = orchestra::runs(&root()?.join("runs"), &live);
-        let follow_ups = followup::update(&mut messages, &state, &live);
+        let runs = orchestra::runs(&root()?.join("runs"), &mut task_state.runs, &live);
+        let follow_ups = followup::update(&mut task_state.messages, &state, &live);
         Ok(Status {
             workers,
             runs,
@@ -454,10 +460,10 @@ pub(crate) async fn task_follow_up(
     message: String,
     store: tauri::State<'_, Store>,
 ) -> Result<(), String> {
-    let messages = store.0.clone();
+    let task_state = store.0.clone();
     blocking(move || {
-        let mut messages = messages.lock().unwrap();
-        followup::enqueue(&root()?, &orchestra_dir(), &mut messages, &worker, &message)
+        let mut task_state = task_state.lock().unwrap();
+        followup::enqueue(&root()?, &orchestra_dir(), &mut task_state.messages, &worker, &message)
     })
     .await
 }

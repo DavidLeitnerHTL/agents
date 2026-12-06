@@ -23,16 +23,17 @@ export function deliveryText(status) {
   }[status];
 }
 
-function fallbackText(plan) {
+function fallbackText(plan, write) {
   const status = { off: 'offline', ready: 'available', exhausted: 'at limit', 'no-subscription': 'subscription unavailable' };
   const slots = plan.chatAccounts.map(account => {
     const time = account.until && new Date(account.until).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     const detail = status[account.status] ?? account.status;
     return `${account.name} ${detail}${time ? ' until ' + time : ''}`;
   }).join(', ');
-  if (plan.route.provider === 'chat') return `All Codex slots are marked full. CoS chooses a slot at launch (${slots}).`;
-  if (plan.chatStatus === 'exhausted') return `CoS fallback is paused while its slots are at their limits (${slots}).`;
-  return `If Codex reaches a limit, Orchestra tries another slot, then CoS with its latest ChatGPT model on high (${slots}).`;
+  const access = write ? '' : ' CoS gets a read-only instruction. Codex enforces access in its sandbox.';
+  if (plan.route.provider === 'chat') return `All Codex slots are marked full. CoS chooses a slot at launch (${slots}).${access}`;
+  if (plan.chatStatus === 'exhausted') return `CoS fallback is paused while its slots are at their limits (${slots}).${access}`;
+  return `If Codex reaches a limit, Orchestra tries another slot, then CoS with its latest ChatGPT model on high (${slots}).${access}`;
 }
 
 export function connectTasks(invoke) {
@@ -105,7 +106,7 @@ export function connectTasks(invoke) {
       plan = await invoke('task_preview', { effort });
       planEffort = effort;
       $('route').textContent = routeText(plan.route, true);
-      $('fallback').textContent = fallbackText(plan);
+      $('fallback').textContent = fallbackText(plan, settings().write);
     } catch (error) {
       plan = null;
       $('route').textContent = String(error);
@@ -219,12 +220,13 @@ export function connectTasks(invoke) {
   }
 
   async function poll() {
-    if (!visible || !invoke || polling) return;
+    if (!visible || document.hidden || !invoke || polling) return;
     polling = true;
+    const requested = requestedWorker;
     try {
       previousStatus = await invoke('task_status');
       showStatus(previousStatus);
-      if (requestedWorker) {
+      if (requestedWorker && requestedWorker === requested) {
         requestedWorker = null;
         notice('follow-status', 'That CoS worker has already stopped.', true);
       }
@@ -246,6 +248,7 @@ export function connectTasks(invoke) {
     $('preset-edit').disabled = !row;
     if (!row) return;
     $('mode').value = row.write ? 'write' : 'read';
+    if (plan) $('fallback').textContent = fallbackText(plan, row.write);
     $('effort').value = row.effort ?? '';
     updateFolders(row.folder);
     if (settings().effort !== planEffort) preview();
@@ -274,6 +277,9 @@ export function connectTasks(invoke) {
   });
   $('preview-refresh').addEventListener('click', preview);
   $('effort').addEventListener('change', preview);
+  $('mode').addEventListener('change', () => {
+    if (plan && !reviewing) $('fallback').textContent = fallbackText(plan, settings().write);
+  });
   folder.addEventListener('change', available);
   prompt.addEventListener('input', available);
   worker.addEventListener('change', () => { $('send').disabled = sending || !worker.value; });
@@ -322,6 +328,7 @@ export function connectTasks(invoke) {
     $('route').textContent = 'Open Agents to preview and start a task.';
     $('browse').disabled = $('preview-refresh').disabled = $('preset-new').disabled = true;
   }
+  document.addEventListener('visibilitychange', poll);
   return (open, id) => {
     visible = open;
     clearInterval(clock);

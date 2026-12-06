@@ -3,10 +3,13 @@ use crate::activity::orchestra::{orchestra_dir, process_alive};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::ffi::{OsStr, OsString};
 use std::fs::{self, File};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -40,22 +43,28 @@ pub(super) fn scripts() -> Result<PathBuf, String> {
     }
 }
 
-pub(super) fn node() -> Command {
-    let mut command = Command::new(if cfg!(windows) { "node.exe" } else { "node" });
+pub(super) fn node() -> Result<Command, String> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let executable = std::env::split_paths(&path)
+        .filter(|dir| dir.is_absolute())
+        .map(|dir| dir.join(if cfg!(windows) { "node.exe" } else { "node" }))
+        .find(|file| file.is_file())
+        .ok_or("Node.js was not found on PATH.")?;
+    let mut command = Command::new(executable);
     command.stdin(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
-    command
+    Ok(command)
 }
 
 pub(super) fn preview(effort: Effort) -> Result<Preview, String> {
     if !orchestra_dir().is_dir() {
         return Err("Orchestra has no local state yet.".into());
     }
-    let output = node()
+    let output = node()?
         .args([
             "--input-type=module",
             "--eval",
@@ -103,7 +112,7 @@ struct Launch {
     effort: Effort,
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Run {
     pub(super) id: String,
@@ -111,16 +120,25 @@ pub(super) struct Run {
     state: &'static str,
     route: Option<Route>,
     exit: Option<i32>,
+    #[serde(skip)]
+    started: DateTime<Utc>,
+}
+
+#[derive(Default)]
+pub(super) struct Runs {
+    children: BTreeMap<String, Arc<AtomicBool>>,
+    finished: BTreeMap<String, Run>,
 }
 
 pub(super) fn launch(
     root: &Path,
+    runs: &mut Runs,
     task: &Task,
     title: &str,
     prompt: &str,
 ) -> Result<String, String> {
     let script = scripts()?.join("run-worker.mjs");
-    let mut command = node();
+    let mut command = node()?;
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -145,6 +163,12 @@ pub(super) fn launch(
     };
     write_json(&path, &launch)?;
     let mut child = command
+        .args([
+            "--input-type=module",
+            "--eval",
+            concat!(include_str!("worker.mjs"), "\nawait main(...process.argv.slice(1));"),
+            "--",
+        ])
         .arg(script)
         .args(worker_args(task, title, &input))
         .stdout(output)
@@ -152,13 +176,17 @@ pub(super) fn launch(
         .spawn()
         .map_err(|error| format!("Could not start Orchestra: {error}"))?;
     launch.pid = child.id();
+    launch.started = Utc::now();
     let dir = dir.keep();
     let id = dir.file_name().unwrap().to_string_lossy().into_owned();
     // The app can exit while the worker is running. The CLI writes its receipt to the inherited file.
     let persisted = write_json(&path, &launch);
+    let waiting = Arc::new(AtomicBool::new(true));
+    runs.children.insert(id.clone(), waiting.clone());
     std::thread::spawn(move || {
-        let _ = child.wait();
-        finish(&dir, &launch);
+        let exit = child.wait().ok().and_then(|status| status.code());
+        finish(&dir, &launch, exit);
+        waiting.store(false, Ordering::Release);
     });
     if let Err(error) = persisted {
         eprintln!("Could not update the Agents launch record: {error}");
@@ -166,7 +194,7 @@ pub(super) fn launch(
     Ok(id)
 }
 
-fn finish(dir: &Path, launch: &Launch) -> Option<(Option<Route>, Option<i32>)> {
+fn finish(dir: &Path, launch: &Launch, exit: Option<i32>) -> Option<(Option<Route>, Option<i32>)> {
     let outcome = dir.join("outcome.json");
     let record = read_json(&outcome).or_else(|| {
         let result = tail(&dir.join("output.txt"), 8192)
@@ -174,10 +202,10 @@ fn finish(dir: &Path, launch: &Launch) -> Option<(Option<Route>, Option<i32>)> {
             .and_then(|bytes| receipt(&String::from_utf8_lossy(&bytes), launch.effort));
         let record = match result {
             Some((route, exit)) => (Some(route), Some(exit)),
-            None => (None, None),
+            None => (None, exit),
         };
         let tmp = stage_json(&outcome, &record).ok()?;
-        // Polling and the process waiter can finish the same run concurrently.
+        // Keep the first recorded outcome.
         match tmp.persist_noclobber(&outcome) {
             Ok(_) => Some(record),
             Err(_) => read_json(&outcome),
@@ -258,29 +286,36 @@ pub(super) fn live(row: &Value) -> bool {
         .is_some_and(|(pid, started)| process_alive(pid, started))
 }
 
-pub(super) fn runs(root: &Path, live: &[Value]) -> Vec<Run> {
-    let mut launches: Vec<_> = fs::read_dir(root)
+pub(super) fn runs(root: &Path, cache: &mut Runs, live: &[Value]) -> Vec<Run> {
+    cache.children.retain(|_, waiting| waiting.load(Ordering::Acquire));
+    let mut finished = BTreeMap::new();
+    let mut rows = Vec::new();
+    for dir in fs::read_dir(root)
         .into_iter()
         .flatten()
         .filter_map(Result::ok)
-        .filter_map(|dir| {
-            let launch: Launch = read_json(&dir.path().join("launch.json"))?;
-            Some((dir, launch))
-        })
-        .collect();
-    launches.sort_by_key(|(_, launch)| std::cmp::Reverse(launch.started));
-    let mut rows = Vec::new();
-    for (dir, launch) in launches {
-        let active = launch.pid != 0 && process_alive(launch.pid, launch.started);
+    {
+        let id = dir.file_name().to_string_lossy().into_owned();
+        if !id.starts_with("run-") || !dir.file_type().is_ok_and(|kind| kind.is_dir()) {
+            continue;
+        }
+        if let Some(run) = cache.finished.remove(&id) {
+            finished.insert(id, run.clone());
+            rows.push(run);
+            continue;
+        }
         let path = dir.path();
+        let Some(launch): Option<Launch> = read_json(&path.join("launch.json")) else {
+            continue;
+        };
+        let waiting = cache.children.contains_key(&id);
+        let active = waiting || (launch.pid != 0 && process_alive(launch.pid, launch.started));
         let outcome = if active {
             read_json(&path.join("outcome.json"))
         } else {
-            finish(&path, &launch)
+            finish(&path, &launch, None)
         };
-        if rows.len() >= 8 && outcome.is_some() {
-            continue;
-        }
+        let settled = outcome.is_some();
         let worker = live
             .iter()
             .filter(|row| row["pid"].as_u64() == Some(u64::from(launch.pid)))
@@ -310,13 +345,46 @@ pub(super) fn runs(root: &Path, live: &[Value]) -> Vec<Run> {
             None if active => ("starting", None, None),
             _ => ("stopped", None, None),
         };
-        rows.push(Run {
-            id: dir.file_name().to_string_lossy().into_owned(),
+        let run = Run {
+            id,
             title: launch.title,
             state,
             route,
             exit,
-        });
+            started: launch.started,
+        };
+        if settled {
+            finished.insert(run.id.clone(), run.clone());
+        }
+        rows.push(run);
     }
+    cache.finished = finished;
+    rows.sort_by_key(|row| std::cmp::Reverse(row.started));
+    let mut count = 0;
+    rows.retain(|row| {
+        let show = count < 8 || matches!(row.state, "starting" | "running");
+        count += usize::from(show);
+        show
+    });
     rows
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_worker_exit_without_a_footer_retains_the_exit_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let launch = Launch {
+            pid: 0,
+            started: Utc::now(),
+            title: "Synthetic task".into(),
+            effort: Effort::Medium,
+        };
+        fs::write(dir.path().join("output.txt"), "Failed during startup\n").unwrap();
+        let (route, exit) = finish(dir.path(), &launch, Some(1)).unwrap();
+        assert!(route.is_none());
+        assert_eq!(exit, Some(1));
+    }
 }

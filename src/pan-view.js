@@ -146,6 +146,8 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
   viewport.addEventListener('wheel', e => {
     const chart = e.target.closest('.usage-chart-scroll');
     if (!e.ctrlKey && (e.shiftKey || e.deltaX) && chart && chart.scrollWidth > chart.clientWidth) return;
+    const textarea = e.target.closest('textarea');
+    if (!e.ctrlKey && !e.shiftKey && textarea && textarea.scrollHeight > textarea.clientHeight) return;
     const scroll = e.target.closest('.scroll');
     if (!e.ctrlKey && !e.shiftKey && scroll && scroll.scrollHeight > scroll.clientHeight) return;
     e.preventDefault();
