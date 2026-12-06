@@ -21,7 +21,7 @@ fn observes_distinct_waits_and_finishes_without_replaying_snapshots() {
     assert!(history.snapshot(&snapshot("run", 1, 1)).is_empty());
     let first = history.snapshot(&snapshot("wait", 4, 2));
     assert_eq!(first[0].at, time(2));
-    assert_eq!(serde_json::to_value(first[0].for_window()).unwrap()["active"], true);
+    assert_eq!(first[0].for_window(None)["active"], true);
     assert_eq!(history.snapshot(&snapshot("wait", 6, 5))[0].at, time(2));
     history.snapshot(&snapshot("idle", 8, 8));
     history.snapshot(&snapshot("wait", 10, 10));
@@ -134,8 +134,8 @@ fn deduplicates_run_receipts_and_restores_scheduled_resets_after_reopening() {
     assert_eq!(history.failures(time(22)).len(), 1);
     assert!(!history.failures(time(22))[0].active);
     assert_eq!(history.failures(time(22))[0].id, provisional[0].id);
-    assert_eq!(serde_json::to_value(history.failures(time(22))[0].for_window()).unwrap()["occurrence"],
-        serde_json::to_value(provisional[0].for_window()).unwrap()["occurrence"]);
+    assert_eq!(history.failures(time(22))[0].for_window(None)["occurrence"],
+        provisional[0].for_window(None)["occurrence"]);
     history.save(&path).unwrap();
     assert_eq!(History::load(&path).unwrap().events(day(time(20))).len(), 2);
 }

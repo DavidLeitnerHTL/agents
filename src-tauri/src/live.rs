@@ -2,7 +2,7 @@ use crate::activity::{
     cos::Profile,
     orchestra::{orchestra_dir, profiles},
 };
-use crate::projects::{folder_key, sources};
+use crate::projects::{folder_key, sources, TitleInfo, Titles};
 use crate::runs::Receipt;
 use chrono::{DateTime, Duration, Local, Utc};
 use regex::Regex;
@@ -31,6 +31,7 @@ pub(crate) struct Orchestra {
     active: Vec<Value>,
     completed: Vec<Value>,
     accounts: BTreeMap<String, Account>,
+    claude_titles: BTreeMap<String, TitleInfo>,
 }
 
 #[derive(PartialEq, Serialize, Clone)]
@@ -147,7 +148,12 @@ fn accounts(
         .collect()
 }
 
-fn completion(row: &Receipt, primary: &str, now: DateTime<Utc>) -> Option<Value> {
+fn completion(
+    row: &Receipt,
+    primary: &str,
+    now: DateTime<Utc>,
+    titles: Option<&Titles>,
+) -> Option<Value> {
     let seconds = row.duration_sec?;
     if review(&row.title) || (row.provider == "chat" && row.exit == 3 && seconds < 2.0) {
         return None;
@@ -164,16 +170,22 @@ fn completion(row: &Receipt, primary: &str, now: DateTime<Utc>) -> Option<Value>
     if start > now || start >= row.ended_at {
         return None;
     }
+    let mut title_info = titles
+        .and_then(|titles| row.cos_title(titles))
+        .unwrap_or_default();
+    title_info.worker_title = Some(display(&row.title).into_owned());
+    title_info.prompt.get_or_insert_with(|| row.title.clone());
     Some(serde_json::json!({
         "id": row.id.strip_prefix("done:").unwrap_or(&row.id),
         "logId": row.log_id,
-        "title": display(&row.title), "project": display(&row.project), "kind": kind, "account": display(&account),
+        "title": display(&row.title), "titleInfo": title_info,
+        "project": display(&row.project), "kind": kind, "account": display(&account),
         "startedAt": start, "endedAt": row.ended_at, "outcome": outcome
     }))
 }
 
 impl Reader {
-    pub(crate) fn read(&mut self, receipts: &[Receipt]) -> Orchestra {
+    pub(crate) fn read(&mut self, receipts: &[Receipt], snapshot: Option<&Value>) -> Orchestra {
         if std::env::var_os("AGENTS_SNAPSHOT").is_some() {
             return Orchestra::default();
         }
@@ -189,6 +201,17 @@ impl Reader {
             .filter(|name| !name.is_empty())
             .unwrap_or("Default");
         let profiles = profiles(&root);
+        let titles = Titles::open();
+        let claude_titles = snapshot
+            .and_then(|row| row["claude"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|row| {
+                let id = row["id"].as_str()?;
+                let title = titles.as_ref()?.session(&format!("claude::{id}"))?;
+                Some((id.into(), title))
+            })
+            .collect();
         let mut active = BTreeMap::new();
         for row in sources::workers(&root, true) {
             let Some(id) = row["id"].as_str().filter(|id| !id.is_empty()) else {
@@ -233,8 +256,28 @@ impl Reader {
                     .map_or(default_path.as_path(), |(_, path)| path);
                 self.codex_activity(id, path, &row, started)
             };
+            let mut title_info = titles
+                .as_ref()
+                .and_then(|titles| {
+                    if kind == "cos" {
+                        let session = row["sessionId"].as_str()?;
+                        titles.session(&format!("cos:{account}:{session}"))
+                    } else if let Some(Transcript::Found(path)) = self.transcripts.get(id) {
+                        titles.codex_path(path)
+                    } else {
+                        None
+                    }
+                })
+                .unwrap_or_default();
+            if !title.trim().is_empty() {
+                title_info.worker_title = Some(display(title).into_owned());
+                if title_info.prompt.is_none() {
+                    title_info.prompt = Some(title.into());
+                }
+            }
             active.insert(id.to_string(), serde_json::json!({
                 "id": id, "kind": kind, "account": display(&account), "title": display(title),
+                "titleInfo": title_info,
                 "project": row["project"].as_str().map(display), "model": row["model"].as_str().map(display),
                 "effort": row["effort"].as_str().map(display), "startedAt": started,
                 "lastToolAt": activity.filter(|at| *at >= started),
@@ -250,9 +293,10 @@ impl Reader {
             completed: receipts
                 .iter()
                 .take_while(|row| row.ended_at >= cutoff)
-                .filter_map(|row| completion(row, primary, now))
+                .filter_map(|row| completion(row, primary, now, titles.as_ref()))
                 .collect(),
             accounts: accounts(&root, &homes, &profiles, now),
+            claude_titles,
         }
     }
 
@@ -288,7 +332,7 @@ fn modified(path: &Path) -> Option<DateTime<Utc>> {
     fs::metadata(path).ok()?.modified().ok().map(DateTime::from)
 }
 
-fn match_transcript(home: &Path, cwd: &str, started: DateTime<Utc>) -> Option<PathBuf> {
+pub(crate) fn match_transcript(home: &Path, cwd: &str, started: DateTime<Utc>) -> Option<PathBuf> {
     if cwd.is_empty() {
         return None;
     }
@@ -336,6 +380,8 @@ fn match_transcript(home: &Path, cwd: &str, started: DateTime<Utc>) -> Option<Pa
             let origin = payload["originator"].as_str();
             (meta["type"] == "session_meta"
                 && origin.is_none_or(|origin| origin == "codex_exec")
+                && payload.pointer("/source/subagent").is_none()
+                && payload["parent_thread_id"].is_null()
                 && (early..=late).contains(&time)
                 && folder_key(sources::string(payload, "cwd")) == cwd)
                 .then(|| ((time - started).num_milliseconds().abs(), path))
@@ -353,6 +399,35 @@ fn match_transcript(home: &Path, cwd: &str, started: DateTime<Utc>) -> Option<Pa
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn codex_worker_matching_rejects_subagents_and_nearby_ambiguous_rollouts() {
+        let temp = tempfile::tempdir().unwrap();
+        let started: DateTime<Utc> = "2026-01-03T11:00:00Z".parse().unwrap();
+        let dir = temp
+            .path()
+            .join(started.format("sessions/%Y/%m/%d").to_string());
+        fs::create_dir_all(&dir).unwrap();
+        let project = temp.path().join("Sample project");
+        let write = |suffix: &str, time: DateTime<Utc>, source: Value| {
+            let path = dir.join(format!("rollout-{suffix}.jsonl"));
+            let row = json!({"type":"session_meta","payload":{
+                "timestamp":time,"cwd":project,"originator":"codex_exec","source":source
+            }});
+            fs::write(&path, format!("{row}\n")).unwrap();
+            path
+        };
+        write("child", started, json!({"subagent":{"thread_spawn":{}}}));
+        let parent = write("parent", started + Duration::seconds(1), json!("exec"));
+        let cwd = project.to_str().unwrap();
+        assert_eq!(match_transcript(temp.path(), cwd, started), Some(parent));
+        write(
+            "parallel",
+            started + Duration::milliseconds(1300),
+            json!("exec"),
+        );
+        assert_eq!(match_transcript(temp.path(), cwd, started), None);
+    }
 
     #[test]
     fn orchestra_labels_hide_email_addresses_like_the_snapshot() {

@@ -83,7 +83,7 @@ pub(super) fn workers(orchestra: &Path, now: Time) -> Vec<Worker> {
                     };
                     Some(Worker {
                         id: text(&row, "id")?.into(),
-                        title: label(&row, "title", "Orchestra worker"),
+                        title: text(&row, "title").unwrap_or("Orchestra worker").into(),
                         project: label(&row, "project", ""),
                         session: text(&row, "sessionId").map(str::to_string),
                         profile,
@@ -172,6 +172,7 @@ pub(super) fn findings(
         needs.push(Need {
             id,
             title,
+            title_info: None,
             project: worker
                 .map(|w| w.project.clone())
                 .or_else(|| job.map(|job| label(job, "project", "")))

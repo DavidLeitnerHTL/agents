@@ -1,6 +1,7 @@
 // HTML builders for the window. Strings only, so node can test them.
 import { clock, elapsed, timeLabel } from './model.js';
 import { MAX_TIMELINE_ROWS } from './live.js';
+import { resolveTitle } from './titles.js';
 
 export const COLORS = { claude: '#e6c88f', codex: '#8fa9c4', cos: '#a19bd2', supervisor: '#9dbdb1', wait: '#d6b07e', alert: '#d2857e', ok: '#9dbdb1' };
 
@@ -17,7 +18,9 @@ const timeSpan = (item, nowMs, showElapsed = false) => {
   const t = timeLabel(item, nowMs, showElapsed);
   return `<span class="time tone-${t.tone}" data-time="${esc(item.id)}" data-state="${esc(item.state)}" data-start="${esc(item.startedAt)}"${showElapsed ? ' data-elapsed' : ''}>${esc(t.text)}</span>`;
 };
-const title = text => `<div class="title" title="${esc(text)}">${esc(text)}</div>`;
+const title = ({ text, original }) => `<div class="title" title="${esc(original)}">${esc(text)}</div>`;
+export const originalTitleHtml = ({ text, original }) => original && original.trim() !== text
+  ? `<details class="original-title"><summary>Original text</summary><pre>${esc(original)}</pre></details>` : '';
 const meta = (text, item, now, showElapsed) => `<span class="meta"><span title="${esc(text)}">${esc(text)}</span>${timeSpan(item, now, showElapsed)}</span>`;
 const accountTag = (account, short = false) =>
   `<span class="account-chip ${account.kind}" title="${esc(account.name)}">${esc(short ? account.chip : account.name)}</span>`;
@@ -35,7 +38,7 @@ function claudeNode(n, vm) {
   const color = COLORS.claude;
   const sessions = n.sessions.length ? n.sessions.map(s => `
     <div class="session${s.state === 'idle' ? ' idle' : ''}" data-motion-row="session:${esc(s.id)}">
-      ${title(s.title)}${meta([s.project, ...s.chips].join('  '), s, vm.nowMs)}
+      ${title(resolveTitle(s, 'Claude session'))}${meta([s.project, ...s.chips].join('  '), s, vm.nowMs)}
     </div>`).join('') : '<div class="status tone-faint">No sessions</div>';
   return `<div class="node claude" role="button" tabindex="0" aria-controls="inspector" aria-pressed="false" data-node="claude" style="--accent:${color}">
     ${rim(n.limit, color)}
@@ -45,11 +48,12 @@ function claudeNode(n, vm) {
 function workerNode(n, vm) {
   const color = COLORS[n.kind];
   const { job } = n;
+  const { text, original } = resolveTitle(job, 'Orchestra run');
   const round = job.round ? `round ${job.round}${job.of ? `/${job.of}` : ''}` : '';
   const model = [...n.chips, round].filter(Boolean).join(' · ');
   return `<button type="button" class="node worker ${n.kind}" aria-controls="inspector" aria-pressed="false"
     data-node="${esc(n.key)}" data-motion-row="${esc(n.key)}" style="--accent:${color}">
-    <span class="head"><span class="title" title="${esc(job.title)}">${esc(job.title)}</span>${accountTag(n.account, true)}</span>
+    <span class="head"><span class="title" title="${esc(original)}">${esc(text)}</span>${accountTag(n.account, true)}</span>
     ${meta(job.project, job, vm.nowMs, true)}
     ${model ? `<span class="worker-model" title="${esc(model)}">${esc(model)}</span>` : ''}</button>`;
 }
@@ -102,7 +106,7 @@ export function timelineHtml(vm, expanded = false) {
   const fold = more > 0 ? `<button type="button" class="btn timeline-fold" data-timeline-fold
     aria-expanded="${expanded}" aria-controls="timeline-rows">${expanded ? 'Show fewer' : `+${more} more`}</button>` : '';
   return `<div class="timeline-rows" id="timeline-rows"${expanded && more > 0 ? ' tabindex="0" role="region" aria-label="Timeline lanes"' : ''}>
-    ${visible.map(r => `<div class="row"><span class="label"><span title="${esc(r.label)}">${esc(r.label)}</span>${r.account ? accountTag(r.account) : ''}</span>
+    ${visible.map(r => `<div class="row"><span class="label"><span title="${esc(r.original ?? r.label)}">${esc(r.label)}</span>${r.account ? accountTag(r.account) : ''}</span>
       <div class="track">${r.spans.map(s => span(s, r.kind)).join('')}</div></div>`).join('')}</div>
     <div class="axis"><span>${fold}</span><div>${ticks}</div></div>`;
 }
@@ -116,11 +120,16 @@ export function inspectorHtml(vm, key, error) {
   const color = COLORS[n.kind];
   const close = `<button class="icon-btn close" data-close aria-label="Close" title="Close (Esc)"><svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4l8 8m0-8-8 8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg></button>`;
   const limitLine = n.limit ? `5-hour window ${n.limit.pct} %, resets ${esc(n.limit.resetsAt)}. Week ${n.limit.week} %.` : '';
+  const name = n.job ? resolveTitle(n.job, 'Orchestra run') : { text: n.name, original: n.name };
   let sub = limitLine, stats = '', body = '';
   if (n.kind === 'claude') {
-    body = `<h3>Sessions</h3>` + (n.sessions.map(s => `<div class="item">
-        ${title(s.title)}${meta([s.project, ...s.chips].join('  '), s, vm.nowMs)}
-        ${buttons(s.id, [['focus', 'Open'], ['transcript', 'Transcript']])}</div>`).join('') || '<p class="empty">No sessions right now.</p>');
+    body = `<h3>Sessions</h3>` + (n.sessions.map(s => {
+      const sessionTitle = resolveTitle(s, 'Claude session');
+      return `<div class="item">
+        ${title(sessionTitle)}${meta([s.project, ...s.chips].join('  '), s, vm.nowMs)}
+        ${originalTitleHtml(sessionTitle)}
+        ${buttons(s.id, [['focus', 'Open'], ['transcript', 'Transcript']])}</div>`;
+    }).join('') || '<p class="empty">No sessions right now.</p>');
   } else if (n.kind === 'supervisor') {
     sub = 'Checks every round a CoS chat delivers.';
     stats = `<div class="stats"><div><b class="num">${n.findingsToday}</b><span>findings today</span></div><div><b class="num">${n.open.length}</b><span>open</span></div></div>`;
@@ -129,10 +138,10 @@ export function inspectorHtml(vm, key, error) {
     sub = accountTag(n.account);
     body = `<div class="item">
         ${meta([n.job.project, ...n.chips].filter(Boolean).join(' · '), n.job, vm.nowMs, true)}
+        ${originalTitleHtml(name)}
         ${buttons(n.job.id, [['focus', 'Open'], ['transcript', 'Transcript'], ['stop', 'Stop']])}
         ${n.kind === 'cos' ? `<div class="actions"><button type="button" class="btn" data-follow-up="${esc(n.job.id)}">Follow-up</button></div>` : ''}</div>`;
   }
   const err = error ? `<p class="action-error" role="alert">${esc(error)}</p>` : '';
-  const name = n.job?.title ?? n.name;
-  return `${close}<h2>${glyph[n.kind](color, 20)}<span title="${esc(name)}">${esc(name)}</span></h2>${sub ? `<p class="sub">${sub}</p>` : ''}${stats}${err}<div class="scroll">${body}</div>`;
+  return `${close}<h2>${glyph[n.kind](color, 20)}<span title="${esc(name.original)}">${esc(name.text)}</span></h2>${sub ? `<p class="sub">${sub}</p>` : ''}${stats}${err}<div class="scroll">${body}</div>`;
 }

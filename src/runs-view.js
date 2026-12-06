@@ -1,12 +1,16 @@
 import { historyDaysHtml } from './activity-view.js';
-import { esc } from './render.js';
+import { esc, originalTitleHtml } from './render.js';
 import { enterView, loadingLines, replaceContent } from './motion.js';
+import { resolveTitle } from './titles.js';
 
 const providerName = provider => ({ chat: 'CoS', codex: 'Codex', claude: 'Claude', agy: 'Antigravity' })[provider] ?? provider;
 const route = (provider, account) => [providerName(provider), account && (
   provider === 'chat' ? `Profile ${account}` : provider === 'codex' ? `Slot ${account}` : account
 )].filter(Boolean);
 const clock = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const receiptTitle = row => resolveTitle({
+  ...row, titleInfo: { workerTitle: row.title, ...row.titleInfo },
+}, 'Orchestra run');
 
 function duration(seconds) {
   if (seconds == null) return 'Duration unavailable';
@@ -19,6 +23,7 @@ function duration(seconds) {
 }
 
 export function receiptHtml(row) {
+  const title = receiptTitle(row);
   const outcome = ({ 0: 'Completed', 124: 'Timed out', 130: 'Interrupted' })[row.exit] ?? `Failed · Exit ${row.exit}`;
   const folder = row.folder || row.project;
   const details = [...route(row.provider, row.account), row.model].filter(Boolean).map(esc).join(' · ');
@@ -28,7 +33,7 @@ export function receiptHtml(row) {
   ].filter(Boolean).map(esc).join(' · ');
   return `<li class="run-receipt row" data-motion-row="${esc(row.id)}">
     <div class="run-receipt-main">
-      <h2>${esc(row.title)}</h2>
+      <h2 title="${esc(title.original)}">${esc(title.text)}</h2>
       ${folder ? `<p class="run-folder" title="${esc(folder)}">${esc(folder)}</p>` : ''}
       <p>${details}</p>
       ${changes ? `<p class="tone-wait">${changes}</p>` : ''}
@@ -37,13 +42,13 @@ export function receiptHtml(row) {
       <span class="${row.exit === 0 ? 'run-ok' : [124, 130].includes(row.exit) ? 'tone-wait' : 'tone-alert'}">${esc(outcome)}</span>
       <p><time datetime="${esc(row.endedAt)}">${esc(clock.format(new Date(row.endedAt)))}</time> · ${duration(row.durationSec)}</p>
     </div>
-    <button class="btn" type="button" data-review="${esc(row.id)}" aria-label="Review ${esc(row.title)}">Review</button>
+    <button class="btn" type="button" data-review="${esc(row.id)}" aria-label="Review ${esc(title.text)}">Review</button>
   </li>`;
 }
 
-export function reviewHtml({ summary, diff, diffError }) {
+export function reviewHtml({ summary, diff, diffError }, title = {}) {
   const files = diff?.files ?? [];
-  return `<section class="run-review-section">
+  return `${originalTitleHtml(title)}<section class="run-review-section">
     <h3>Worker summary</h3>
     <p class="run-summary ${summary ? '' : 'run-note'}">${summary ? esc(summary) : 'No saved summary for this run.'}</p>
   </section>
@@ -186,11 +191,13 @@ export function connectRuns(invoke) {
     if (routing) selectTab(false, true, false);
     selected = row;
     reviewData = null;
-    content.innerHTML = loadingLines(4);
+    const title = row.original ? { text: row.title, original: row.original } : receiptTitle(row);
+    content.innerHTML = originalTitleHtml(title) + loadingLines(4);
     listScroll = $('runs').scrollTop;
     list.hidden = true;
     review.hidden = false;
-    $('run-review-title').textContent = row.title;
+    $('run-review-title').textContent = title.text;
+    $('run-review-title').title = title.original;
     $('run-review-folder').textContent = row.folder || row.project;
     $('run-review-status').textContent = 'Reading project details…';
     $('runs').scrollTop = 0;
@@ -199,12 +206,15 @@ export function connectRuns(invoke) {
       const data = await invoke('run_review', { id });
       if (selected !== row) return;
       reviewData = data;
-      content.innerHTML = reviewHtml(data);
+      const resolved = data.titleInfo ? receiptTitle({ ...row, titleInfo: data.titleInfo }) : title;
+      $('run-review-title').textContent = resolved.text;
+      $('run-review-title').title = resolved.original;
+      content.innerHTML = reviewHtml(data, resolved);
       $('run-review-status').textContent = '';
     } catch (error) {
       if (selected === row) {
         $('run-review-status').textContent = String(error);
-        content.replaceChildren();
+        content.innerHTML = originalTitleHtml(title);
       }
     }
   }

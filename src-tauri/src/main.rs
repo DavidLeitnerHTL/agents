@@ -95,7 +95,7 @@ fn watch_snapshot(
             }
             if last_scan.is_none_or(|at| at.elapsed() >= Duration::from_secs(2)) {
                 last_scan = Some(Instant::now());
-                let orchestra = reader.read(&runs.receipts());
+                let orchestra = reader.read(&runs.receipts(), feed.snapshot.as_ref());
                 changed |= feed.orchestra != orchestra;
                 feed.orchestra = orchestra;
             }

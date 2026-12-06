@@ -30,6 +30,8 @@ pub(super) struct Row {
     kind: &'static str,
     id: String,
     title: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    title_info: Option<super::TitleInfo>,
     provider: Option<Provider>,
     account: String,
     at: i64,
@@ -46,6 +48,7 @@ impl Row {
             kind,
             id: id.into(),
             title: title.into(),
+            title_info: None,
             provider: None,
             account: String::new(),
             at,
@@ -213,14 +216,18 @@ pub(super) fn load(
             if agent["state"] != "run" || id.is_empty() {
                 continue;
             }
-            let folder = by_id
-                .get(id)
+            let worker = by_id.get(id);
+            let folder = worker
                 .map(|worker| string(worker, "dir"))
                 .filter(|dir| absolute(dir))
                 .unwrap_or_else(|| project_of(string(job, "project"), &known));
             if belongs(folder) {
                 seen_workers.insert(id);
                 let mut row = Row::new("run", id, string(job, "title"), time(&job["startedAt"]));
+                row.title_info = worker.map(|worker| super::TitleInfo {
+                    worker_title: Some(string(worker, "title").into()),
+                    ..Default::default()
+                });
                 row.provider = Some(provider);
                 row.account = account.into();
                 row.status = "Running";
@@ -247,6 +254,9 @@ pub(super) fn load(
                 let mut active_row =
                     Row::new("run", id, string(row, "title"), time(&row["startedAt"]));
                 active_row.provider = Some(Provider::Claude);
+                active_row.title_info = indexed
+                    .map(|session| index.title_info(session))
+                    .transpose()?;
                 active_row.status = if row["state"] == "wait" {
                     "Waiting"
                 } else {
@@ -273,10 +283,11 @@ pub(super) fn load(
         .collect();
     let mut recent = Vec::new();
     let mut counts = HashMap::new();
-    for session in sessions.into_iter().filter(|row| belongs(&row.folder)) {
+    for mut session in sessions.into_iter().filter(|row| belongs(&row.folder)) {
         let pin = pins.contains_key(&(selected_key.clone(), "session".into(), session.key.clone()));
         let count = counts.entry(session.provider).or_insert(0);
         if pin || *count < 12 {
+            session.title_info = Some(index.title_info(&session)?);
             let mut row = Row::session(session);
             row.pinned = pin;
             if pin {
@@ -319,6 +330,10 @@ pub(super) fn load(
                 &receipt.title,
                 receipt.ended_at.timestamp_millis(),
             );
+            row.title_info = Some(super::TitleInfo {
+                worker_title: Some(receipt.title.clone()),
+                ..Default::default()
+            });
             row.provider = Some(if receipt.provider == "chat" {
                 Provider::Cos
             } else {
@@ -365,6 +380,10 @@ fn worker_row(worker: &Value) -> Option<Row> {
         string(worker, "title"),
         time(&worker["startedAt"]),
     );
+    row.title_info = Some(super::TitleInfo {
+        worker_title: Some(row.title.clone()),
+        ..Default::default()
+    });
     let (provider, field) = if worker["provider"] == "chat" {
         (Provider::Cos, "chatAccount")
     } else {

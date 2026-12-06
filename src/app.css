@@ -490,3 +490,20 @@ button, summary { transition: transform var(--motion-press) var(--ease-out); }
 }
 body.static *, body.static *::before, body.static *::after { animation: none !important; transition: none !important; }
 body.static :is(button:enabled, summary, .node):active { transform: none; }
+.original-title {
+  margin-block: 0.3rem;
+  min-width: 0;
+  grid-column: 1 / -1;
+}
+.original-title summary {
+  cursor: pointer;
+  font-size: 0.85em;
+}
+.original-title pre {
+  margin: 0.4rem 0 0;
+  max-height: 16rem;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  font: inherit;
+}

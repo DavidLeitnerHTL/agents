@@ -22,6 +22,17 @@ pub(super) enum Provider {
     Cos,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct TitleInfo {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) worker_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) session_title: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) prompt: Option<String>,
+}
+
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Session {
@@ -36,6 +47,12 @@ pub(super) struct Session {
     home: PathBuf,
     can_continue: bool,
     named: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    title_is_metadata: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    worker_title: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title_info: Option<TitleInfo>,
 }
 
 impl Session {
@@ -57,6 +74,9 @@ impl Session {
             home: PathBuf::new(),
             can_continue: provider == Provider::Claude,
             named: false,
+            title_is_metadata: false,
+            worker_title: None,
+            title_info: None,
         }
     }
 
@@ -196,6 +216,24 @@ async fn background<T: Send + 'static>(
 
 fn reader() -> index::Result<Index> {
     Index::reader(&path()?)
+}
+
+pub(crate) struct Titles(Index);
+
+impl Titles {
+    pub(crate) fn open() -> Option<Self> {
+        reader().ok().map(Self)
+    }
+
+    pub(crate) fn session(&self, key: &str) -> Option<TitleInfo> {
+        let session = self.0.session(key).ok()??;
+        self.0.title_info(&session).ok()
+    }
+
+    pub(crate) fn codex_path(&self, path: &Path) -> Option<TitleInfo> {
+        let session = self.0.session_at(path).ok()??;
+        self.0.title_info(&session).ok()
+    }
 }
 
 #[tauri::command]

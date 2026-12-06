@@ -1,9 +1,10 @@
 import { enterView, replaceContent } from './motion.js';
-import { esc } from './render.js';
+import { esc, originalTitleHtml } from './render.js';
+import { resolveTitle } from './titles.js';
 
 export function taskTitle(template, folder, prompt) {
   const project = folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
-  const task = prompt.trim().split(/\r?\n/, 1)[0].trim();
+  const task = resolveTitle({ title: prompt, folder }, 'Orchestra task').text;
   const values = { project, task };
   const title = template.replace(/\{(project|task)\}/g, (_, key) => values[key]).trim() || task;
   return Array.from(title.replace(/\s+/g, ' ')).slice(0, 120).join('').trimEnd();
@@ -174,9 +175,11 @@ export function connectTasks(invoke) {
     replaceContent(list, data.map(({ id, title, state, detail, status }) => {
       const occurrence = (occurrences.get(id) ?? 0) + 1;
       occurrences.set(id, occurrence);
+      const resolved = resolveTitle({ title }, 'Orchestra run');
       return `<li data-motion-row="${esc(id)}:${occurrence}">
-        <strong>${esc(title)}</strong><span class="task-note">${esc(detail)}</span>
+        <strong title="${esc(resolved.original)}">${esc(resolved.text)}</strong><span class="task-note">${esc(detail)}</span>
         <span class="task-note ${esc(state)}">${esc(status)}</span>
+        ${originalTitleHtml(resolved)}
       </li>`;
     }).join(''));
   }
@@ -186,8 +189,12 @@ export function connectTasks(invoke) {
     if (worker.dataset.workers !== key) {
       const selected = worker.value;
       worker.dataset.workers = key;
-      worker.replaceChildren(new Option('Choose a worker', ''), ...data.workers.map(job => new Option(
-        [job.title, job.project, job.account && `CoS ${job.account}`].filter(Boolean).join(' · '), job.id)));
+      worker.replaceChildren(new Option('Choose a worker', ''), ...data.workers.map(job => {
+        const title = resolveTitle(job, 'Orchestra run');
+        const option = new Option([title.text, job.project, job.account && `CoS ${job.account}`].filter(Boolean).join(' · '), job.id);
+        option.title = title.original;
+        return option;
+      }));
       if (data.workers.some(job => job.id === selected)) worker.value = selected;
       else if (selected && correction.value.trim()) {
         notice('follow-status', 'The selected worker stopped. Choose a worker for this correction.', true);

@@ -17,6 +17,76 @@ fn lines(path: &Path, rows: &[serde_json::Value]) {
 }
 
 #[test]
+fn title_context_keeps_the_first_prompt_beside_a_claude_session_title() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("session.jsonl");
+    let id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    let prompt = "Working directory: D:/Work/Workshop\n\n# Task: Compare hinge designs.\nUse the latest draft.";
+    lines(
+        &file,
+        &[
+            json!({"type":"user","sessionId":id,"uuid":"p1","timestamp":"2026-01-01T10:00:00Z",
+            "message":{"content":prompt}}),
+            json!({"type":"custom-title","sessionId":id,"customTitle":"Hinge design review"}),
+            json!({"type":"user","sessionId":id,"uuid":"p2","timestamp":"2026-01-01T10:01:00Z",
+            "message":{"content":"Check one more design."}}),
+        ],
+    );
+    let mut index = Index::writer(&temp.path().join("index.sqlite")).unwrap();
+    index.import(&sources::Job::claude(file, None)).unwrap();
+    let hit = index.search("hinge designs").unwrap().remove(0);
+    let title = hit.session.title_info.unwrap();
+    assert_eq!(title.session_title.as_deref(), Some("Hinge design review"));
+    assert_eq!(title.prompt.as_deref(), Some(prompt));
+}
+
+#[test]
+fn cos_title_context_uses_the_worker_link_and_ignores_generated_meta_titles() {
+    let temp = tempfile::tempdir().unwrap();
+    let meta = temp.path().join("meta.json");
+    let message = temp.path().join("message.json");
+    let id = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+    let raw =
+        json!({"id":id,"title":"Arbeitsordner: D:/Work/Models/par…","titleSource":"fallback"});
+    let prompt = "Arbeitsordner: D:/Work/Models/parrot\n# Task: Check the parrot mesh.";
+    fs::write(&meta, raw.to_string()).unwrap();
+    fs::write(
+        &message,
+        json!({"kind":"user_message","messageId":"m1","message":{"text":prompt}}).to_string(),
+    )
+    .unwrap();
+    let mut session = sources::cos_session(&raw, &meta, "B", "", "");
+    session.worker_title = Some("Parrot figure v14".into());
+    let mut index = Index::writer(&temp.path().join("index.sqlite")).unwrap();
+    index
+        .import(&sources::Job {
+            path: meta.clone(),
+            kind: sources::Kind::CosMeta(session.clone()),
+        })
+        .unwrap();
+    index
+        .import(&sources::Job::cos(message, &session, false))
+        .unwrap();
+    let unlinked = sources::cos_session(&raw, &meta, "B", "", "");
+    index
+        .import(&sources::Job {
+            path: meta,
+            kind: sources::Kind::CosMeta(unlinked),
+        })
+        .unwrap();
+    let title = index
+        .search("parrot mesh")
+        .unwrap()
+        .remove(0)
+        .session
+        .title_info
+        .unwrap();
+    assert_eq!(title.worker_title.as_deref(), Some("Parrot figure v14"));
+    assert_eq!(title.session_title, None);
+    assert_eq!(title.prompt.as_deref(), Some(prompt));
+}
+
+#[test]
 fn search_imports_appends_rewrites_and_deletes_across_restarts() {
     let temp = tempfile::tempdir().unwrap();
     let db = temp.path().join("index.sqlite");

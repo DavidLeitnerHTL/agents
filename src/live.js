@@ -1,3 +1,5 @@
+import { resolveTitle } from './titles.js';
+
 // V-Notch supplies one current job per slot. The separate Orchestra feed adds the others.
 const SLOTS = [['codex', 'A'], ['codex', 'B'], ['cos', 'A'], ['cos', 'B']];
 export const MAX_TIMELINE_ROWS = 8;
@@ -29,7 +31,7 @@ function completions(snapshot, extra) {
   }
   for (const row of published) {
     if (rows.has(row.id)) {
-      rows.set(row.id, row);
+      rows.set(row.id, { ...row, titleInfo: rows.get(row.id).titleInfo });
       continue;
     }
     const offset = logOffset(row.id);
@@ -47,7 +49,7 @@ function completions(snapshot, extra) {
     claimed.add(alias.id);
     const id = offset ? alias.id : row.id;
     rows.delete(alias.id);
-    rows.set(id, { ...row, id });
+    rows.set(id, { ...row, id, titleInfo: alias.titleInfo });
   }
   return rows;
 }
@@ -89,6 +91,7 @@ export function chatLanes(chats, finished, fromMs, toMs) {
     const end = chat.outcome === 'run' ? toMs : Date.parse(chat.endedAt);
     const span = { fromMs: Math.max(fromMs, start), toMs: Math.min(toMs, end), outcome: chat.outcome };
     if (span.toMs <= span.fromMs || !Number.isFinite(span.toMs - span.fromMs)) return [];
-    return [{ key: workerKey(chat.id), label: chat.title, kind: chat.kind, account: accountOf(chat), spans: [span] }];
+    const { text, original } = resolveTitle(chat, 'Orchestra run');
+    return [{ key: workerKey(chat.id), label: text, original, kind: chat.kind, account: accountOf(chat), spans: [span] }];
   });
 }

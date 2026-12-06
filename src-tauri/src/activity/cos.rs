@@ -38,6 +38,7 @@ struct Record {
 #[serde(rename_all = "camelCase")]
 struct Session {
     title: Option<String>,
+    title_source: Option<String>,
     project_id: Option<String>,
     conversation_id: Option<String>,
     active_turn_id: Option<String>,
@@ -393,9 +394,12 @@ impl Sessions {
             if reason == "Waiting for tool approval" && status["bridge"]["present"] != true {
                 continue;
             }
-            let worker = workers.iter().find(|worker| {
-                worker.profile == Some(profile.name) && worker.session.as_deref() == Some(id)
-            });
+            let worker = workers
+                .iter()
+                .filter(|worker| {
+                    worker.profile == Some(profile.name) && worker.session.as_deref() == Some(id)
+                })
+                .max_by_key(|worker| worker.since);
             let project = session
                 .project_id
                 .as_deref()
@@ -407,13 +411,14 @@ impl Sessions {
             needs.push(Need {
                 id: format!("cos:{}/{}", profile.name, id),
                 source: name.clone(),
-                title: super::display(
-                    session
-                        .title
-                        .as_deref()
-                        .filter(|title| !title.trim().is_empty())
-                        .unwrap_or("ChatGPT session"),
-                ),
+                title: session.title.as_deref().filter(|title| !title.trim().is_empty())
+                    .unwrap_or("ChatGPT session").into(),
+                title_info: Some(crate::projects::TitleInfo {
+                    worker_title: worker.map(|worker| worker.title.clone()),
+                    session_title: (session.title_source.as_deref() != Some("fallback"))
+                        .then(|| session.title.clone()).flatten(),
+                    ..Default::default()
+                }),
                 project,
                 at,
                 active: session.active_turn_id.is_some(),

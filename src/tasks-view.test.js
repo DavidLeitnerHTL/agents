@@ -5,7 +5,8 @@ import { taskTitle, routeText, deliveryText } from './tasks-view.js';
 test('a preset can name a task from its folder and first instruction', () => {
   assert.equal(taskTitle('{project}: {task}', 'C:\\Work\\Sample\\', 'Check the logs\nThen report'), 'Sample: Check the logs');
   assert.equal(taskTitle('{task}', '/work', '\n A {project} note '), 'A {project} note');
-  assert.equal(Array.from(taskTitle('', '/work', '😀'.repeat(150))).length, 120);
+  assert.equal(Array.from(taskTitle('', '/work', '😀'.repeat(150))).length, 60);
+  assert.equal(taskTitle('', 'D:/Work/Demo', 'Working directory: D:/Work/Demo\n# Task: Check logs.'), 'Check logs');
 });
 
 test('route shows the account, model family and effective effort', () => {

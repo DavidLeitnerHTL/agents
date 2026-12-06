@@ -4,6 +4,7 @@ mod tests;
 
 use crate::activity::orchestra::orchestra_dir;
 use crate::orchestra_log::LogCursor;
+use crate::projects::{folder_key, sources, TitleInfo, Titles};
 use chrono::{DateTime, Days, Local, NaiveDate, Utc};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -25,6 +26,10 @@ pub(crate) struct Receipt {
     pub(crate) folder: Option<String>,
     pub(crate) provider: String,
     pub(crate) account: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    session_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    title_info: Option<TitleInfo>,
     model: Option<String>,
     switched_from: Vec<String>,
     fallback_from: Option<String>,
@@ -61,6 +66,8 @@ impl Receipt {
             folder: done.then(|| text("dir").map(str::to_owned)).flatten(),
             provider: provider.into(),
             account: text(account_key).map(str::to_owned),
+            session_id: text("sessionId").map(str::to_owned),
+            title_info: None,
             model: text("model").map(str::to_owned),
             switched_from,
             fallback_from: text("fallbackFrom").map(str::to_owned),
@@ -69,6 +76,47 @@ impl Receipt {
             exit: row["exit"].as_i64()?,
             summary: done.then(|| text("summary").map(str::to_owned)).flatten(),
         })
+    }
+
+    pub(crate) fn cos_title(&self, titles: &Titles) -> Option<TitleInfo> {
+        let session = self.session_id.as_deref()?;
+        let profile = self.account.as_deref().unwrap_or("A");
+        (self.provider == "chat")
+            .then(|| titles.session(&format!("cos:{profile}:{session}")))
+            .flatten()
+    }
+
+    fn codex_title(&self, titles: &Titles) -> Option<TitleInfo> {
+        if self.provider != "codex" {
+            return None;
+        }
+        let dir = self.folder.as_deref()?;
+        let id = self.id.strip_prefix("done:")?;
+        let started = id.strip_prefix("codex-")?.split_once('-')?.0.parse().ok()?;
+        let started = DateTime::from_timestamp_millis(started)?;
+        let home = sources::home();
+        let default_path = home.join(".codex");
+        let (_, home) = sources::codex_homes(&home, &orchestra_dir())
+            .into_iter()
+            .find(|(slot, path)| {
+                self.account.as_ref().map_or_else(
+                    || {
+                        folder_key(&path.to_string_lossy())
+                            == folder_key(&default_path.to_string_lossy())
+                    },
+                    |name| slot == name,
+                )
+            })?;
+        let path = crate::live::match_transcript(&home, dir, started)?;
+        titles.codex_path(&path)
+    }
+
+    fn indexed_title(&self, titles: &Titles) -> Option<TitleInfo> {
+        let mut info = self
+            .cos_title(titles)
+            .or_else(|| self.codex_title(titles))?;
+        info.worker_title = Some(self.title.clone());
+        Some(info)
     }
 
     fn day(&self) -> NaiveDate {
@@ -122,6 +170,7 @@ fn merge(mut log: Vec<Receipt>, done: impl IntoIterator<Item = Receipt>) -> Vec<
         row.log_id = Some(std::mem::replace(&mut row.id, worker.id));
         row.folder = worker.folder;
         row.summary = worker.summary;
+        row.session_id = worker.session_id;
         row.model = row.model.take().or(worker.model);
         row.account = row.account.take().or(worker.account);
         row.duration_sec = row.duration_sec.or(worker.duration_sec);
@@ -136,6 +185,7 @@ struct Index {
     cursor: LogCursor,
     log: Vec<Receipt>,
     done: BTreeMap<String, Receipt>,
+    checked: BTreeSet<String>,
     rows: Arc<Vec<Receipt>>,
     dirty: bool,
     archive_error: Option<String>,
@@ -185,9 +235,12 @@ impl Index {
                     let Some(id) = path.file_stem().and_then(|id| id.to_str()) else {
                         continue;
                     };
-                    if path.extension().is_none_or(|ext| ext != "json")
-                        || self.done.contains_key(id)
+                    if path.extension().is_none_or(|ext| ext != "json") || self.checked.contains(id)
                     {
+                        continue;
+                    }
+                    let known = self.done.get(id);
+                    if known.is_some_and(|row| row.provider != "chat" || row.session_id.is_some()) {
                         continue;
                     }
                     let Some(row) = fs::read(&path)
@@ -198,6 +251,10 @@ impl Index {
                     };
                     if row["id"].as_str() == Some(id) {
                         if let Some(receipt) = Receipt::parse(&row, format!("done:{id}"), true) {
+                            self.checked.insert(id.into());
+                            if known.is_some() && receipt.session_id.is_none() {
+                                continue;
+                            }
                             self.done.insert(id.into(), receipt);
                             changed = true;
                             self.dirty = true;
@@ -372,7 +429,7 @@ pub(crate) async fn run_history(
         } else {
             Routing::default()
         };
-        let (rows, has_more) = if range.is_some() {
+        let (mut rows, has_more) = if range.is_some() {
             (Vec::new(), false)
         } else {
             receipt_page(
@@ -382,6 +439,11 @@ pub(crate) async fn run_history(
                 limit.unwrap_or(50).max(1),
             )
         };
+        if let Some(titles) = (!rows.is_empty()).then(Titles::open).flatten() {
+            for row in &mut rows {
+                row.title_info = row.cos_title(&titles);
+            }
+        }
         Ok(RunList {
             rows,
             has_more,
@@ -405,6 +467,7 @@ pub(crate) struct Review {
     summary: Option<String>,
     diff: Option<diff::Diff>,
     diff_error: Option<String>,
+    title_info: Option<TitleInfo>,
 }
 
 #[tauri::command]
@@ -431,6 +494,7 @@ pub(crate) async fn run_review(
             summary: row.summary.clone(),
             diff,
             diff_error,
+            title_info: Titles::open().and_then(|titles| row.indexed_title(&titles)),
         })
     })
     .await

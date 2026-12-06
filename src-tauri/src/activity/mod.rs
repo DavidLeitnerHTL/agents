@@ -6,8 +6,9 @@ pub(crate) mod orchestra;
 #[cfg(test)]
 mod tests;
 
+use crate::projects::{TitleInfo, Titles};
 use chrono::{DateTime, Local, NaiveDate, Utc};
-use history::{Event, History, Kind};
+use history::{History, Kind};
 use orchestra::{codex_checks, orchestra_dir, profiles, workers, Worker};
 use serde::Serialize;
 use serde_json::Value;
@@ -109,6 +110,7 @@ struct Need {
     at: Time,
     active: bool,
     title: String,
+    title_info: Option<TitleInfo>,
     project: String,
     source: String,
     reason: String,
@@ -116,16 +118,36 @@ struct Need {
 }
 
 impl Need {
-    fn for_window(&self) -> impl Serialize + '_ {
+    fn for_window(&self, titles: Option<&Titles>) -> Value {
         let (action, detail) = match &self.target {
             Target::Focus(_) => ("focus", None),
             Target::Cos(_, _) => ("cos", None),
             Target::Details(detail) => ("details", Some(detail)),
         };
         serde_json::json!({ "id": self.id, "at": self.at, "title": self.title,
+            "titleInfo": activity_title(titles, &self.id, self.title_info.as_ref()),
             "project": self.project, "source": self.source, "reason": self.reason,
             "active": self.active, "action": action, "detail": detail,
             "occurrence": self.id.starts_with("run:").then_some(&self.id) })
+    }
+}
+
+fn activity_title(titles: Option<&Titles>, id: &str, recorded: Option<&TitleInfo>) -> Option<TitleInfo> {
+    let indexed = titles.and_then(|titles| {
+        if let Some(id) = id.strip_prefix("claude:") {
+            titles.session(&format!("claude::{id}"))
+        } else {
+            let (profile, session) = id.strip_prefix("cos:")?.split_once('/')?;
+            titles.session(&format!("cos:{profile}:{session}"))
+        }
+    });
+    match (indexed, recorded) {
+        (Some(mut indexed), Some(recorded)) => {
+            indexed.worker_title = recorded.worker_title.clone().or(indexed.worker_title);
+            indexed.session_title = recorded.session_title.clone().or(indexed.session_title);
+            Some(indexed)
+        }
+        (indexed, recorded) => indexed.or_else(|| recorded.cloned()),
     }
 }
 
@@ -162,20 +184,26 @@ pub(crate) async fn activity_dashboard(
     let Some(dashboard) = store.0.lock().unwrap().dashboard.clone() else {
         return Ok(None);
     };
-    let needs: Vec<_> = dashboard.needs.iter().map(Need::for_window).collect();
-    Ok(Some(serde_json::json!({
-        "needs": needs, "checks": dashboard.checks, "days": dashboard.days,
-        "historyRevision": dashboard.history_revision, "historyError": dashboard.history_error,
-    })))
+    tauri::async_runtime::spawn_blocking(move || {
+        let titles = Titles::open();
+        let needs: Vec<_> = dashboard.needs.iter().map(|need| need.for_window(titles.as_ref())).collect();
+        Some(serde_json::json!({
+            "needs": needs, "checks": dashboard.checks, "days": dashboard.days,
+            "historyRevision": dashboard.history_revision, "historyError": dashboard.history_error,
+        }))
+    }).await.map_err(|error| error.to_string())
 }
 
 #[tauri::command]
 pub(crate) async fn activity_day(
     day: NaiveDate,
     store: tauri::State<'_, Shared>,
-) -> Result<Vec<Event>, String> {
+) -> Result<Vec<Value>, String> {
     let history = store.0.lock().unwrap().history.clone();
-    Ok(history.events(day).to_vec())
+    tauri::async_runtime::spawn_blocking(move || {
+        let titles = Titles::open();
+        history.events(day).iter().map(|event| event.for_window(titles.as_ref())).collect()
+    }).await.map_err(|error| error.to_string())
 }
 
 #[tauri::command]

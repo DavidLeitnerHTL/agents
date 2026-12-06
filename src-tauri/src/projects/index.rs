@@ -1,6 +1,6 @@
 use super::messages;
 use super::sources::{parse, stamp, Job, Kind};
-use super::Session;
+use super::{Provider, Session, TitleInfo};
 use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
 use std::collections::{HashMap, HashSet};
@@ -154,10 +154,6 @@ impl Index {
         };
         let stamp = format!("{version}{created:?}|{size}|{modified:?}");
         let cursor = self.cursor(path)?;
-        let cos_data = match &job.kind {
-            Kind::CosMeta(session) => Some(serde_json::to_string(session)?),
-            _ => None,
-        };
         let scope_changed = match &job.kind {
             Kind::Codex { account, .. } => {
                 !cursor.key.is_empty() && !cursor.key.starts_with(&format!("codex:{account}:"))
@@ -165,20 +161,49 @@ impl Index {
             Kind::Cos { key, .. } => !cursor.key.is_empty() && cursor.key != *key,
             _ => false,
         };
-        let title = match &job.kind {
-            Kind::Codex { title, .. } => title.as_deref(),
+        let previous = cursor
+            .data
+            .as_ref()
+            .and_then(|data| serde_json::from_str::<Session>(data).ok());
+        let previous_worker = previous
+            .as_ref()
+            .and_then(|session| session.worker_title.as_ref());
+        let cos_data = match &job.kind {
+            Kind::CosMeta(current) => {
+                let mut session = current.clone();
+                if session.worker_title.is_none() {
+                    session.worker_title = previous_worker
+                        .filter(|_| previous.as_ref().is_some_and(|old| old.key == session.key))
+                        .cloned();
+                }
+                Some(serde_json::to_string(&session)?)
+            }
             _ => None,
         };
-        let renamed = cursor.data.as_ref().and_then(|data| {
-            let title = title?;
-            let mut session: Session = serde_json::from_str(data).ok()?;
-            let previous = session.title.clone();
-            session.set_title(title);
-            if session.title == previous && session.named {
+        let (title, worker_title) = match &job.kind {
+            Kind::Codex {
+                title,
+                worker_title,
+                ..
+            } => (title.as_deref(), worker_title.as_ref()),
+            _ => (None, None),
+        };
+        let renamed = previous.as_ref().and_then(|session| {
+            let mut updated = session.clone();
+            if let Some(title) = title {
+                updated.set_title(title);
+                updated.named = true;
+            }
+            if let Some(title) = worker_title {
+                updated.worker_title = Some(title.clone());
+            }
+            if updated.title == session.title
+                && updated.named == session.named
+                && updated.worker_title == session.worker_title
+            {
                 return None;
             }
-            session.named = true;
-            Some(session)
+            Some(updated)
         });
         if cursor.stamp == stamp
             && !scope_changed
@@ -274,6 +299,11 @@ impl Index {
             if let Some(title) = title {
                 session.set_title(title);
                 session.named = true;
+            }
+            if let Some(title) = worker_title.or(previous_worker.filter(|_| {
+                !scope_changed && previous.as_ref().is_some_and(|old| old.key == session.key)
+            })) {
+                session.worker_title = Some(title.clone());
             }
             if session.at == 0 {
                 session.at = modified
@@ -399,6 +429,57 @@ impl Index {
         Ok(data.map(|data| serde_json::from_str(&data)).transpose()?)
     }
 
+    pub(super) fn session_at(&self, path: &Path) -> Result<Option<Session>> {
+        let data = self
+            .0
+            .query_row(
+                "SELECT data FROM files WHERE path=?1 AND data IS NOT NULL",
+                [path.to_string_lossy().as_ref()],
+                |row| row.get::<_, String>(0),
+            )
+            .optional()?;
+        Ok(data.map(|data| serde_json::from_str(&data)).transpose()?)
+    }
+
+    pub(super) fn title_info(&self, session: &Session) -> Result<TitleInfo> {
+        let path = (session.provider != Provider::Cos).then(|| session.source.to_string_lossy());
+        let prompt: Option<String> = self
+            .0
+            .prepare_cached(
+                "SELECT body FROM visible_messages
+             WHERE session=?1 AND role='user' AND (?2 IS NULL OR path=?2)
+             ORDER BY at,id LIMIT 1",
+            )?
+            .query_row(params![session.key, path], |row| row.get(0))
+            .optional()?;
+        let session_title = match session.provider {
+            Provider::Cos => session.named,
+            Provider::Claude => {
+                session.named
+                    || session.title_is_metadata
+                    || prompt.as_ref().is_some_and(|prompt| {
+                        let first: String = prompt
+                            .trim()
+                            .lines()
+                            .next()
+                            .unwrap_or_default()
+                            .trim()
+                            .chars()
+                            .take(180)
+                            .collect();
+                        session.title != first
+                    })
+            }
+            Provider::Codex => session.named && prompt.is_none(),
+        };
+        Ok(TitleInfo {
+            worker_title: session.worker_title.clone(),
+            session_title: (session_title && !session.title.is_empty())
+                .then(|| session.title.clone()),
+            prompt,
+        })
+    }
+
     pub(super) fn search(&self, query: &str) -> Result<Vec<Hit>> {
         let Some(query) = prefix_query(query) else {
             return Ok(Vec::new());
@@ -426,9 +507,15 @@ impl Index {
         )?;
         let mut rows = stmt.query([query])?;
         let mut hits = Vec::new();
+        let mut titles = HashMap::new();
         while let Some(row) = rows.next()? {
+            let mut session: Session = serde_json::from_str(&row.get::<_, String>(0)?)?;
+            if !titles.contains_key(&session.key) {
+                titles.insert(session.key.clone(), self.title_info(&session)?);
+            }
+            session.title_info = titles.get(&session.key).cloned();
             hits.push(Hit {
-                session: serde_json::from_str(&row.get::<_, String>(0)?)?,
+                session,
                 id: row.get(1)?,
                 role: row.get(2)?,
                 snippet: row.get(3)?,

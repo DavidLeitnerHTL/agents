@@ -47,7 +47,8 @@ export function viewModel(snapshot, nowMs, range = 'hour', orchestra) {
   const stale = !(nowMs - ms(snapshot.updatedAt) <= STALE_MS);
   const limits = snapshot.limits ?? {};
   const { chats, groups, accounts, finished } = liveChats(snapshot, orchestra, nowMs, stale);
-  const sessions = (snapshot.claude ?? []).map(s => ({ ...s, chips: [s.model, s.effort].filter(Boolean) }));
+  const sessions = (snapshot.claude ?? []).map(s => ({ ...s, titleInfo: orchestra?.claudeTitles?.[s.id],
+    chips: [s.model, s.effort].filter(Boolean) }));
   const findings = snapshot.supervisor?.findingsToday;
   const nodes = hasSnapshot ? {
     claude: { key: 'claude', name: 'Claude', kind: 'claude', limit: limitOf(limits.claude), sessions,

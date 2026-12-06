@@ -24,9 +24,9 @@ const projects = connectProjects(tauri ? (command, args) => tauri.core.invoke(co
     panView.reveal(liveNode(state.selected));
     ($('inspector').querySelector('.open [data-close]') ?? $('viewport')).focus({ preventScroll: true });
   },
-  review(id, title, folder) {
+  review(id, title, folder, original) {
     setView('runs');
-    runs.open(id, { id, title, folder });
+    runs.open(id, { id, title, folder, original });
   },
 });
 const exportButtons = [...$('usage-export').querySelectorAll('[data-export]')];
@@ -496,6 +496,7 @@ function setView(view, workerId, pointer = false) {
   } else if (activity) {
     renderActivity();
     loadHistory();
+    if (tauri && state.activitySection === 'now') loadActivity();
   } else if (live) {
     render();
     panView.setActive(true);
@@ -564,7 +565,13 @@ async function start() {
     await tauri.event.listen('usage-scan-finished', () => loadUsage());
     await tauri.event.listen('activity-changed', loadActivity);
     await tauri.event.listen('runs-changed', runs.refresh);
-    await tauri.event.listen('projects-changed', event => projects.refresh(event.payload));
+    await tauri.event.listen('projects-changed', event => {
+      projects.refresh(event.payload);
+      if (state.view === 'activity') {
+        if (state.activitySection === 'history') loadHistory();
+        else loadActivity();
+      }
+    });
     loadActivity();
   } else {
     // Browser preview: index.html?fixture=busy, times moved to now.

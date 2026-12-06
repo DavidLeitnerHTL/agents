@@ -1,11 +1,12 @@
-import { COLORS, esc } from './render.js';
+import { COLORS, esc, originalTitleHtml } from './render.js';
 import { enterView, loadingLines, replaceContent } from './motion.js';
+import { resolveTitle } from './titles.js';
 
 const providerName = { claude: 'Claude', codex: 'Codex', cos: 'CoS' };
 const date = new Intl.DateTimeFormat('en', { dateStyle: 'medium' });
 const basename = path => path?.split(/[\\/]/).filter(Boolean).at(-1) ?? '';
 const displayDate = at => at > 0 && !Number.isNaN(new Date(at).valueOf()) ? date.format(at) : '';
-const titleOf = row => row.title || (providerName[row.provider] ? `${providerName[row.provider]} session` : 'Orchestra run');
+const titleOf = row => resolveTitle(row, providerName[row.provider] ? `${providerName[row.provider]} session` : 'Orchestra run');
 
 function provider(row) {
   const name = providerName[row.provider];
@@ -16,8 +17,8 @@ function action(label, attrs, primary = false) {
   return `<button type="button" class="btn${primary ? ' project-action' : ''}" ${attrs}>${label}</button>`;
 }
 
-function sessionAction(session, message = '', messageKey = '') {
-  const attrs = `data-id="${esc(session.key)}" data-message="${esc(message)}" data-message-key="${esc(encodeURIComponent(messageKey))}" data-title="${esc(titleOf(session))}"`;
+function sessionAction(session, title, message = '', messageKey = '') {
+  const attrs = `data-id="${esc(session.key)}" data-message="${esc(message)}" data-message-key="${esc(encodeURIComponent(messageKey))}" data-title="${esc(title.text)}"`;
   const read = action('Read', `data-open="read" ${attrs}`, !session.canContinue);
   if (!session.canContinue) return read;
   return (message === '' ? '' : read) + action('Continue', `data-open="continue" ${attrs}`, true);
@@ -27,21 +28,22 @@ export function projectRows(rows) {
   return rows.map(row => {
     const text = row.session ?? row;
     const title = titleOf(text);
-    const attrs = `data-id="${esc(row.id)}" data-title="${esc(title)}"`;
+    const attrs = `data-id="${esc(row.id)}" data-title="${esc(title.text)}"`;
     const kind = row.kind === 'unavailable' ? row.status : row.kind;
     let open = '';
-    if (row.session) open = sessionAction(row.session);
+    if (row.session) open = sessionAction(row.session, title);
     else if (row.kind === 'handoff') open = action('Read', `data-open="handoff" ${attrs}`, true);
     else if (row.live) open = action('View live', `data-open="live" data-node="${esc(row.live)}" ${attrs}`, true);
-    else if (row.review) open = action('Review', `data-open="review" data-id="${esc(row.review)}" data-title="${esc(title)}"`, true);
+    else if (row.review) open = action('Review', `data-open="review" data-id="${esc(row.review)}" data-title="${esc(title.text)}"`, true);
     const status = row.kind === 'run' ? row.status : row.kind === 'unavailable' ? 'Unavailable' : '';
     const meta = [status, displayDate(text.at)].filter(Boolean).join(' · ');
     const pin = action(row.pinned ? 'Unpin' : 'Pin', `data-pin="${esc(kind)}" ${attrs}
-      aria-pressed="${Boolean(row.pinned)}" aria-label="Pin ${esc(title)}"`);
+      aria-pressed="${Boolean(row.pinned)}" aria-label="Pin ${esc(title.text)}"`);
     return `<li class="project-row" data-motion-row="${esc(row.id)}">
       <div class="project-row-text">
-        <strong title="${esc(title)}">${esc(title)}</strong>
+        <strong title="${esc(title.original)}">${esc(title.text)}</strong>
         <div class="project-meta">${provider(text)}${esc(meta)}</div>
+        ${originalTitleHtml(title)}
       </div>
       <div class="project-actions">${open}${pin}</div>
     </li>`;
@@ -49,16 +51,19 @@ export function projectRows(rows) {
 }
 
 export function searchRows(hits) {
-  return hits.map(({ session, snippet, id, messageKey, role, at }) => `<li class="project-row project-hit" data-motion-row="${esc(id)}">
+  return hits.map(({ session, snippet, id, messageKey, role, at }) => {
+    const title = titleOf(session);
+    return `<li class="project-row project-hit" data-motion-row="${esc(id)}">
     <div class="project-row-text">
-      <strong title="${esc(titleOf(session))}">${esc(titleOf(session))}</strong>
+      <strong title="${esc(title.original)}">${esc(title.text)}</strong>
       <div class="project-meta">${provider(session)}<span title="${esc(session.folder)}">${esc([
         basename(session.folder), role === 'assistant' ? 'Answer' : 'Prompt', displayDate(at || session.at),
       ].filter(Boolean).join(' · '))}</span></div>
       <p title="${esc(snippet)}">${esc(snippet)}</p>
     </div>
-    <div class="project-actions">${sessionAction(session, id, messageKey)}</div>
-  </li>`).join('');
+    <div class="project-actions">${sessionAction(session, title, id, messageKey)}</div>
+  </li>`;
+  }).join('');
 }
 
 // Index notifications and polling can arrive while a database query is still running.
@@ -256,6 +261,7 @@ export function connectProjects(invoke, { live, review }) {
 
   async function read(button, handoff = false) {
     const { id, title, message, messageKey } = button.dataset;
+    const original = button.closest('.project-row')?.querySelector('strong')?.title;
     if (!reading) {
       opener = button;
       scroll = panel.scrollTop;
@@ -268,9 +274,11 @@ export function connectProjects(invoke, { live, review }) {
     contents();
     panel.scrollTop = 0;
     $('project-reader-title').textContent = title;
+    $('project-reader-title').title = original ?? '';
     $('project-reader-status').textContent = 'Reading…';
     const body = $('project-reader-body');
-    body.innerHTML = loadingLines(5);
+    const originalHtml = originalTitleHtml({ text: title, original });
+    body.innerHTML = originalHtml + loadingLines(5);
     $('project-back').focus({ preventScroll: true });
     try {
       const result = await invoke(handoff ? 'project_handoff' : 'project_passages',
@@ -280,18 +288,18 @@ export function connectProjects(invoke, { live, review }) {
           query: message ? lastQuery : null,
         });
       if (ticket !== readRequest || !visible) return;
-      body.innerHTML = handoff ? `<pre>${esc(result)}</pre>` : result.map(row => `<section class="project-passage">
+      body.innerHTML = handoff ? `<pre>${esc(result)}</pre>` : originalHtml + result.map(row => `<section class="project-passage">
         <h2>${row.role === 'assistant' ? 'Answer' : 'Prompt'}${row.preview === 'excerpt' ? ' · Matching excerpt' : row.preview === 'truncated' ? ' · Truncated preview' : ''}</h2><pre>${esc(row.text)}</pre>
       </section>`).join('');
       $('project-reader-status').textContent = !handoff && !result.length
         ? message ? 'This matching message is no longer available. Return to search to refresh.' : 'No indexed messages in this session.'
         : '';
       const match = handoff ? -1 : result.findIndex(row => row.id === Number(message));
-      if (match >= 0) body.children[match]?.scrollIntoView({ block: 'center' });
+      if (match >= 0) body.querySelectorAll('.project-passage')[match]?.scrollIntoView({ block: 'center' });
     } catch (error) {
       if (ticket === readRequest) {
         $('project-reader-status').textContent = String(error);
-        body.replaceChildren();
+        body.innerHTML = originalHtml;
       }
     }
   }
@@ -300,7 +308,7 @@ export function connectProjects(invoke, { live, review }) {
     const { id, open, pin, node, title } = button.dataset;
     if (open === 'read' || open === 'handoff') return read(button, open === 'handoff');
     if (open === 'live') return live(node, id);
-    if (open === 'review') return review(id, title, folder);
+    if (open === 'review') return review(id, title, folder, button.closest('.project-row')?.querySelector('strong')?.title);
     if (!invoke || pending.has(id)) return;
     const currentFolder = folder;
     const currentSearch = searching;

@@ -1,4 +1,5 @@
 use super::{array, date, day, label, orchestra, text, Need, Target, Time, Value, Worker};
+use crate::projects::{TitleInfo, Titles};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -33,6 +34,8 @@ pub(crate) struct Event {
     pub(super) kind: Kind,
     pub(super) source: String,
     pub(super) title: String,
+    #[serde(default, rename = "titleInfo", skip_serializing_if = "Option::is_none")]
+    title_info: Option<TitleInfo>,
     pub(super) project: String,
     id: String,
     receipt: Option<Receipt>,
@@ -151,7 +154,7 @@ impl History {
                     .filter(|at| *at <= updated && previous.is_none_or(|old| *at > old.since))
                     .unwrap_or(updated),
             };
-            let title = label(session, "title", "Claude session");
+            let title = text(session, "title").unwrap_or("Claude session").to_owned();
             let project = label(session, "project", "");
             let details_changed =
                 previous.is_some_and(|old| old.title != title || old.project != project);
@@ -159,6 +162,7 @@ impl History {
                 let need = Need {
                     id: format!("claude:{id}"),
                     title: title.clone(),
+                    title_info: None,
                     project: project.clone(),
                     source: "Claude".into(),
                     reason: "Waiting for input or permission".into(),
@@ -175,6 +179,7 @@ impl History {
                     kind: Kind::Finished,
                     source: "Claude".into(),
                     title: title.clone(),
+                    title_info: None,
                     project: project.clone(),
                     at: since,
                     receipt: None,
@@ -211,6 +216,7 @@ impl History {
                     kind: Kind::Finished,
                     source: "Claude".into(),
                     title: old.title.clone(),
+                    title_info: None,
                     project: old.project.clone(),
                     at,
                     receipt: None,
@@ -246,7 +252,8 @@ impl History {
                     id: label(run, "id", ""),
                     kind,
                     source: source.into(),
-                    title: label(run, "title", "Orchestra worker"),
+                    title: text(run, "title").unwrap_or("Orchestra worker").into(),
+                    title_info: None,
                     project: label(run, "project", ""),
                     at,
                     receipt: Some(Receipt {
@@ -269,6 +276,7 @@ impl History {
             kind,
             source: need.source.clone(),
             title: need.title.clone(),
+            title_info: need.title_info.clone(),
             project: need.project.clone(),
             receipt: None,
         });
@@ -305,7 +313,7 @@ impl History {
         let Some(started) = at.checked_sub_signed(elapsed) else {
             return;
         };
-        let title = label(log, "title", "Orchestra worker");
+        let title = text(log, "title").unwrap_or("Orchestra worker").to_owned();
         if (worker == "chat" && exit == 3 && seconds < 2.0)
             || title.to_lowercase().starts_with("wächter:")
         {
@@ -322,7 +330,7 @@ impl History {
         let provider = if worker == "chat" { "CoS" } else { "Codex" };
         let source = slot.map_or_else(|| provider.into(), |slot| format!("{provider} {slot}"));
         let project = label(log, "project", "");
-        let id = format!("{:?}", (at, &source, &title, &project, started, exit));
+        let id = format!("{:?}", (at, &source, super::display(&title), &project, started, exit));
         self.add(Event {
             id: id.clone(),
             at,
@@ -333,6 +341,7 @@ impl History {
             },
             source: source.clone(),
             title: title.clone(),
+            title_info: None,
             project: project.clone(),
             receipt: Some(Receipt {
                 worker: worker.into(),
@@ -348,6 +357,7 @@ impl History {
                 kind: Kind::Fallback,
                 source,
                 title,
+                title_info: None,
                 project,
                 at,
                 receipt: None,
@@ -365,6 +375,7 @@ impl History {
                     at,
                     source,
                     title: window,
+                    title_info: None,
                     project: String::new(),
                     receipt: None,
                 });
@@ -400,9 +411,9 @@ impl History {
             .filter_map(|event| {
                 let receipt = event.receipt.as_ref()?;
                 if event.kind == Kind::Finished && fallbacks.contains(&event.id) {
-                    seen.insert(("codex", &event.project, &event.title));
+                    seen.insert(("codex", &event.project, super::display(&event.title)));
                 }
-                if !seen.insert((receipt.worker.as_str(), &event.project, &event.title))
+                if !seen.insert((receipt.worker.as_str(), &event.project, super::display(&event.title)))
                     || event.kind != Kind::Failed
                 {
                     return None;
@@ -417,6 +428,10 @@ impl History {
                     at: event.at,
                     active: false,
                     title: event.title.clone(),
+                    title_info: Some(TitleInfo {
+                        worker_title: Some(event.title.clone()),
+                        ..Default::default()
+                    }),
                     project: event.project.clone(),
                     source: event.source.clone(),
                     reason: reason.into(),
@@ -439,6 +454,16 @@ impl History {
 }
 
 impl Event {
+    pub(super) fn for_window(&self, titles: Option<&Titles>) -> Value {
+        let run = (self.receipt.is_some() || self.kind == Kind::Fallback).then(|| TitleInfo {
+            worker_title: Some(self.title.clone()),
+            ..Default::default()
+        });
+        let mut row = serde_json::json!(self);
+        row["titleInfo"] = serde_json::json!(super::activity_title(titles, &self.id, self.title_info.as_ref().or(run.as_ref())));
+        row
+    }
+
     fn need_id(&self) -> String {
         self.receipt
             .as_ref()
@@ -462,7 +487,7 @@ impl Event {
             && (self.source == old.source
                 || self.source == provider(&next.worker)
                 || old.source == provider(&next.worker))
-            && self.title == old.title
+            && super::display(&self.title) == super::display(&old.title)
             && self.project == old.project
             && (self.at == old.at
                 || ((self.at - old.at).num_milliseconds().abs() <= 3_000

@@ -58,6 +58,7 @@ pub(super) enum Kind {
         home: PathBuf,
         archived: bool,
         title: Option<String>,
+        worker_title: Option<String>,
     },
     Cos {
         key: String,
@@ -87,6 +88,7 @@ impl Job {
                 home,
                 archived,
                 title: None,
+                worker_title: None,
             },
         }
     }
@@ -163,7 +165,8 @@ pub(super) fn cos_session(
 ) -> Session {
     let id = string(row, "id");
     let mut session = Session::new(Provider::Cos, account, id, path);
-    session.title = string(row, "title").trim().chars().take(180).collect();
+    session.title = string(row, "title").into();
+    session.named = row["titleSource"] != "fallback";
     session.folder = [
         worker,
         string(row, "cwd"),
@@ -236,6 +239,7 @@ impl CodexNames {
 pub(super) struct Catalog {
     cos_meta: HashMap<PathBuf, (Stamp, Value)>,
     codex_names: HashMap<PathBuf, CodexNames>,
+    codex_workers: HashMap<(String, PathBuf), PathBuf>,
 }
 
 impl Catalog {
@@ -256,7 +260,61 @@ impl Catalog {
             jobs.push(Job::claude(path, parent));
         });
 
+        let workers: HashMap<_, _> = workers(orchestra, false)
+            .into_iter()
+            .chain(workers(orchestra, true))
+            .filter_map(|row| Some((row["id"].as_str()?.to_owned(), row)))
+            .collect();
+        self.codex_workers
+            .retain(|(id, _), _| workers.contains_key(id));
+        let default_path = home.join(".codex");
+        let mut cos_workers = HashMap::new();
+        for row in workers.values().filter(|row| row["provider"] == "chat") {
+            let slot = row["chatAccount"].as_str().unwrap_or("A");
+            let id = string(row, "sessionId");
+            if safe_session_id(id) {
+                let rank = |row: &Value| (time(&row["startedAt"]), time(&row["endedAt"]));
+                let current = cos_workers.entry((slot, id)).or_insert(row);
+                if rank(current) < rank(row) {
+                    *current = row;
+                }
+            }
+        }
+
         for (account, home) in codex_homes(home, orchestra) {
+            let mut worker_titles = HashMap::new();
+            for (id, row) in workers.iter().filter(|(_, row)| {
+                row["provider"] == "codex"
+                    && row["account"].as_str().map_or_else(
+                        || {
+                            folder_key(&home.to_string_lossy())
+                                == folder_key(&default_path.to_string_lossy())
+                        },
+                        |slot| slot == account,
+                    )
+            }) {
+                let Some(started) = DateTime::from_timestamp_millis(time(&row["startedAt"]))
+                    .filter(|at| at.timestamp_millis() > 0)
+                else {
+                    continue;
+                };
+                let title = string(row, "title");
+                if title.trim().is_empty() || title.to_lowercase().starts_with("wächter:") {
+                    continue;
+                }
+                let key = (id.clone(), home.clone());
+                let path = self.codex_workers.get(&key).cloned().or_else(|| {
+                    let path = crate::live::match_transcript(&home, string(row, "dir"), started)?;
+                    self.codex_workers.insert(key, path.clone());
+                    Some(path)
+                });
+                if let Some(path) = path {
+                    worker_titles
+                        .entry(path)
+                        .and_modify(|title| *title = None)
+                        .or_insert(Some(title));
+                }
+            }
             let names = self.codex_names.entry(home.clone()).or_default();
             names.refresh(&home);
             for entry in fs::read_dir(&home).into_iter().flatten().flatten() {
@@ -279,9 +337,20 @@ impl Catalog {
                             .is_some_and(|name| name.to_string_lossy().starts_with("rollout-"))
                     {
                         let name = names.title(&path);
+                        let linked = worker_titles
+                            .get(&path)
+                            .copied()
+                            .flatten()
+                            .map(str::to_owned);
                         let mut job = Job::codex(path, &account, home.clone(), archived);
-                        if let Kind::Codex { title, .. } = &mut job.kind {
+                        if let Kind::Codex {
+                            title,
+                            worker_title,
+                            ..
+                        } = &mut job.kind
+                        {
                             *title = name;
+                            *worker_title = linked;
                         }
                         jobs.push(job);
                     }
@@ -289,22 +358,6 @@ impl Catalog {
             }
         }
 
-        let mut worker_folders = HashMap::new();
-        for row in workers(orchestra, false)
-            .into_iter()
-            .chain(workers(orchestra, true))
-        {
-            if row["provider"] == "chat" {
-                let slot = string(&row, "chatAccount");
-                let id = string(&row, "sessionId");
-                if !slot.is_empty() && !id.is_empty() {
-                    worker_folders.insert(
-                        (slot.to_owned(), id.to_owned()),
-                        string(&row, "dir").to_owned(),
-                    );
-                }
-            }
-        }
         let mut seen_meta = HashSet::new();
         let mut cos = Vec::new();
         for profile in profiles(orchestra) {
@@ -357,11 +410,13 @@ impl Catalog {
                     .get(string(row, "projectId"))
                     .copied()
                     .unwrap_or_default();
-                let worker = worker_folders
-                    .get(&(profile.name.to_owned(), id.to_owned()))
-                    .map(String::as_str)
-                    .unwrap_or_default();
-                let session = cos_session(row, &meta, profile.name, project, worker);
+                let worker = cos_workers.get(&(profile.name, id));
+                let worker_dir = worker.map_or("", |row| string(row, "dir"));
+                let mut session = cos_session(row, &meta, profile.name, project, worker_dir);
+                session.worker_title = worker
+                    .map(|row| string(row, "title"))
+                    .filter(|title| !title.trim().is_empty())
+                    .map(str::to_owned);
                 cos.push((
                     session.at,
                     Job {

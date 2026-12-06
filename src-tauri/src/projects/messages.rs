@@ -123,9 +123,13 @@ pub(super) fn journal(
                 "summary" => string(&row, "summary"),
                 _ => "",
             };
-            if !title.trim().is_empty() && (kind == "custom-title" || !session.named) {
-                session.set_title(title);
+            if !title.trim().is_empty()
+                && (kind == "custom-title"
+                    || (!session.named && (kind != "summary" || !session.title_is_metadata)))
+            {
+                session.title = title.into();
                 session.named = kind == "custom-title";
+                session.title_is_metadata = kind != "summary";
             }
             let role = role(kind)?;
             let body = text(&row["message"]["content"], &["text"]);
