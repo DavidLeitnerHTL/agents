@@ -11,7 +11,9 @@ test('Needs You shows a calm empty state and escapes local display text', () => 
   }]);
   assert.match(html, /&lt;script&gt;/);
   assert.doesNotMatch(html, /<script>/);
-  assert.equal((html.match(/<button/g) ?? []).length, 1);
+  assert.equal((html.match(/<button/g) ?? []).length, 2);
+  assert.match(html, /data-dismiss="claude-1"/);
+  assert.match(html, /aria-label="Dismiss &lt;script&gt;example&lt;\/script&gt;"/);
 });
 
 test('History shows newest days first and labels fallbacks', () => {
@@ -21,6 +23,7 @@ test('History shows newest days first and labels fallbacks', () => {
   }]);
   assert.ok(options.indexOf('2026-01-02') < options.indexOf('2026-01-01'));
   assert.match(html, /Fallback to CoS/);
+  assert.doesNotMatch(html, /data-dismiss/);
 });
 
 test('History distinguishes a failed request from an empty day', () => {

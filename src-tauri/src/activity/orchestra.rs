@@ -147,15 +147,19 @@ pub(super) fn findings(
     workers: &[Worker],
     seen: &mut BTreeMap<String, Time>,
     now: Time,
-) -> Vec<Need> {
+) -> (Vec<Need>, bool) {
     let mut needs = Vec::new();
     let mut covered = BTreeSet::new();
+    let mut changed = false;
     let mut push = |title: String, worker: Option<&Worker>, job: Option<&Value>, observed: Time| {
         let worker_id = worker
             .map(|worker| worker.id.as_str())
             .or_else(|| job.and_then(|job| text(job, "id")));
         let id = format!("finding:{:?}", (worker_id, &title));
-        let at = *seen.entry(id.clone()).or_insert(observed.min(now));
+        let at = *seen.entry(id.clone()).or_insert_with(|| {
+            changed = true;
+            observed.min(now)
+        });
         let target = worker
             .and_then(|w| {
                 w.profile
@@ -173,6 +177,7 @@ pub(super) fn findings(
                 .or_else(|| job.map(|job| label(job, "project", "")))
                 .unwrap_or_default(),
             at,
+            active: worker.is_some() || job.is_some(),
             source: "Supervisor".into(),
             target,
             reason: worker.map_or_else(
@@ -191,8 +196,10 @@ pub(super) fn findings(
         let jobs: Vec<_> = ["cosA", "cosB"]
             .into_iter()
             .filter_map(|key| {
-                let job = &snapshot["agents"][key]["job"];
-                job.is_object().then_some(job)
+                let agent = &snapshot["agents"][key];
+                let job = &agent["job"];
+                (matches!(text(agent, "state"), Some("run" | "wait")) && job.is_object())
+                    .then_some(job)
             })
             .collect();
         let job = (jobs.len() == 1 && workers.iter().filter(|worker| worker.active).count() <= 1)
@@ -211,8 +218,14 @@ pub(super) fn findings(
             }
         }
     }
-    seen.retain(|id, _| needs.iter().any(|need| &need.id == id));
-    needs
+    // Missing snapshots do not establish that a finding has cleared.
+    if snapshot.is_some() {
+        let ids: BTreeSet<_> = needs.iter().map(|need| need.id.as_str()).collect();
+        let previous = seen.len();
+        seen.retain(|id, _| ids.contains(id.as_str()));
+        changed |= seen.len() != previous;
+    }
+    (needs, changed)
 }
 
 pub(super) fn codex_checks(

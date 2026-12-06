@@ -1,11 +1,41 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clampPan, glideStep, sanitizePan, zoomAt } from './pan.js';
+import { DEFAULT_PAN, clampPan, glideStep, homePan, sanitizePan, zoomAt } from './pan.js';
 
 const viewport = { width: 900, height: 560 };
 const content = { width: 1180, height: 720 };
 
-test('clamp keeps at least 120 pixels of the scaled stage visible on each axis', () => {
+test('home uses actual content origin, centers horizontally and aligns 24 pixels from the top', () => {
+  assert.deepEqual(homePan(viewport, { x: 200, y: 170, width: 500, height: 300 }),
+    { x: 0, y: -146, zoom: 1 });
+});
+
+test('home fits both axes without enlarging or exceeding the minimum zoom', () => {
+  const bounds = { x: 100, y: 80, width: 1200, height: 640 };
+  const pan = homePan(viewport, bounds);
+  assert.equal(pan.zoom, 0.71);
+  assert.ok(Math.abs(pan.x + bounds.x * pan.zoom - 24) < 1e-9);
+  assert.ok(Math.abs(pan.y + bounds.y * pan.zoom - 24) < 1e-9);
+  const tall = homePan(viewport, { x: 0, y: 0, width: 500, height: 3000 });
+  assert.deepEqual(tall, { x: 300, y: 24, zoom: 0.6 });
+});
+
+test('clamping uses the real content origin and keeps it reachable at either extreme', () => {
+  const bounds = { x: 200, y: -100, width: 500, height: 400 };
+  assert.deepEqual(clampPan({ x: -1e4, y: 1e4, zoom: 1 }, viewport, bounds),
+    { x: -580, y: 540, zoom: 1 });
+  assert.deepEqual(clampPan({ x: 1e4, y: -1e4, zoom: 1 }, viewport, bounds),
+    { x: 580, y: -180, zoom: 1 });
+});
+
+test('height can be the limiting axis and an empty view has a safe default', () => {
+  const pan = homePan(viewport, { x: 20, y: 50, width: 500, height: 800 });
+  assert.deepEqual(pan, { x: 277.2, y: -8, zoom: 0.64 });
+  assert.deepEqual(homePan(viewport, null), DEFAULT_PAN);
+  assert.deepEqual(homePan({ width: 0, height: 0 }, content), DEFAULT_PAN);
+});
+
+test('clamp keeps at least 120 pixels of the scaled content visible on each axis', () => {
   const extreme = { x: -10_000, y: 10_000, zoom: 1.5 };
   assert.deepEqual(clampPan(extreme, viewport, content), { x: -1650, y: 440, zoom: 1.5 });
   assert.deepEqual(clampPan({ x: 10_000, y: -10_000, zoom: 0.6 }, viewport, content),
@@ -13,7 +43,7 @@ test('clamp keeps at least 120 pixels of the scaled stage visible on each axis',
   assert.deepEqual(clampPan({ x: 15, y: -29, zoom: 1 }, viewport, content), { x: 15, y: -29, zoom: 1 });
 });
 
-test('clamp uses the current window size and keeps all of a stage smaller than 120 pixels visible', () => {
+test('clamp uses the current window size and keeps all of content smaller than 120 pixels visible', () => {
   const pan = { x: 780, y: -600, zoom: 1 };
   assert.deepEqual(clampPan(pan, { width: 500, height: 300 }, { width: 500, height: 300 }),
     { x: 380, y: -180, zoom: 1 });

@@ -13,6 +13,7 @@
       "../src/runs-view.js",
       "../src/projects-view.js",
       "../src/activity-view.js",
+      "../src/activity.js",
       "../src/model.js",
       "../src/pan-view.js",
       "../src/pan.js",
@@ -34,6 +35,8 @@
         "center": true,
         "theme": "Dark",
         "visible": false,
+        "zoomHotkeysEnabled": false,
+        "browserAcceleratorKeys": false,
         "backgroundColor": "#16181b"
       }
     ],

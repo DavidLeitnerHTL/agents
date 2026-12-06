@@ -3,6 +3,7 @@ import { boardHtml, headerHtml, timelineHtml, inspectorHtml, COLORS } from './re
 import { enablePan } from './pan-view.js';
 import { progressText, usageHtml } from './usage-view.js';
 import { connectionsHtml, historyDaysHtml, historyHtml, needsHtml } from './activity-view.js';
+import { needOccurrence, nextNeedsExpiry, parseDismissals, visibleNeeds } from './activity.js';
 import { connectTasks } from './tasks-view.js';
 import { connectRuns } from './runs-view.js';
 import { connectProjects } from './projects-view.js';
@@ -29,7 +30,7 @@ const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const reduced = motion.matches;
 const preview = { static: new URLSearchParams(location.search).has('static') };
 document.body.classList.toggle('static', preview.static);
-enablePan($('viewport'), $('stage'), $('recenter'), () => motion.matches || preview.static);
+const panView = enablePan($('viewport'), $('stage'), $('recenter'), () => motion.matches || preview.static);
 const state = {
   snapshot: null, range: 'hour', selected: null, error: null, first: true, wasStale: null,
   view: 'live', usageRange: '30d', usage: null,
@@ -44,6 +45,13 @@ let historyRequest = 0;
 const openedNeeds = new Set();
 const pendingNeeds = new Set();
 const needErrors = new Map();
+const DISMISS_KEY = 'agents.needs.dismissed.v1';
+const dismissedNeeds = (() => {
+  try { return parseDismissals(localStorage.getItem(DISMISS_KEY)); } catch { return new Map(); }
+})();
+let needExpiry = Infinity;
+let activityMarkup;
+const currentNeeds = () => visibleNeeds(state.activity?.needs ?? [], dismissedNeeds, Date.now());
 
 const vmNow = () => viewModel(state.snapshot, Date.now(), state.range);
 
@@ -118,6 +126,7 @@ function loop(now) {
 }
 
 function tick() {
+  if (state.view === 'activity' && state.activitySection === 'now' && Date.now() >= needExpiry) renderActivity();
   if (state.view !== 'live') return;
   const now = Date.now();
   if (state.snapshot && (now - Date.parse(state.snapshot.updatedAt) > 45_000) !== state.wasStale) return render();
@@ -236,19 +245,25 @@ function renderActivity() {
   const history = state.activitySection === 'history';
   const title = history ? 'Alert history' : 'Needs You';
   const list = $('activity-list');
-  $('activity-title').textContent = title;
-  $('activity').setAttribute('aria-label', title);
-  for (const b of $('activity-tabs').querySelectorAll('button'))
-    b.setAttribute('aria-pressed', String(b.dataset.activity === state.activitySection));
+  if ($('activity-title').textContent !== title) {
+    $('activity-title').textContent = title;
+    $('activity').setAttribute('aria-label', title);
+  }
+  for (const b of $('activity-tabs').querySelectorAll('button')) {
+    const pressed = String(b.dataset.activity === state.activitySection);
+    if (b.getAttribute('aria-pressed') !== pressed) b.setAttribute('aria-pressed', pressed);
+  }
   const notice = $('history-status');
-  notice.hidden = !history || !state.activity?.historyError;
-  notice.textContent = notice.hidden ? '' : 'Some local history could not be read or saved.';
-  const focused = document.activeElement;
-  const focusId = focused?.dataset.need;
+  const hideNotice = !history || !state.activity?.historyError;
+  if (notice.hidden !== hideNotice) notice.hidden = hideNotice;
+  const message = hideNotice ? '' : 'Some local history could not be read or saved.';
+  if (notice.textContent !== message) notice.textContent = message;
   const days = state.activity?.days ?? [];
-  $('history-picker').hidden = !history || !days.length;
+  const pickerHidden = !history || !days.length;
+  if ($('history-picker').hidden !== pickerHidden) $('history-picker').hidden = pickerHidden;
+  let html;
   if (!state.activity) {
-    list.innerHTML = '<p class="activity-empty">Checking activity…</p>';
+    html = '<p class="activity-empty">Checking activity…</p>';
   } else if (history) {
     const picker = $('history-day');
     const key = days.join(',');
@@ -257,10 +272,24 @@ function renderActivity() {
       picker.dataset.days = key;
     }
     if (state.activityDay && picker.value !== state.activityDay) picker.value = state.activityDay;
-    list.innerHTML = historyHtml(days.length ? state.activityEvents : [], state.activityDayError);
+    html = historyHtml(days.length ? state.activityEvents : [], state.activityDayError);
   } else {
-    list.innerHTML = needsHtml(state.activity.needs, openedNeeds, needErrors, pendingNeeds);
-    if (focusId) [...list.querySelectorAll('[data-need]')].find(b => b.dataset.need === focusId)?.focus({ preventScroll: true });
+    const rows = currentNeeds();
+    needExpiry = nextNeedsExpiry(rows);
+    html = needsHtml(rows, openedNeeds, needErrors, pendingNeeds);
+  }
+  // Connection or history updates often leave the visible rows unchanged.
+  if (html === activityMarkup) return;
+  const focused = document.activeElement;
+  const focusKey = focused?.dataset.dismiss !== undefined ? 'dismiss' : 'need';
+  const focusId = focused?.dataset[focusKey];
+  const focusIndex = focusId ? [...list.querySelectorAll(`[data-${focusKey}]`)].indexOf(focused) : -1;
+  list.innerHTML = activityMarkup = html;
+  if (!history && state.activity && focusId) {
+    const buttons = [...list.querySelectorAll(`[data-${focusKey}]`)];
+    const target = buttons.find(b => b.dataset[focusKey] === focusId);
+    (target ?? buttons[Math.max(0, Math.min(focusIndex, buttons.length - 1))]
+      ?? $('activity-tabs').querySelector('[data-activity="now"]'))?.focus({ preventScroll: true });
   }
 }
 
@@ -316,7 +345,7 @@ async function loadActivity() {
 }
 
 async function openNeed(id) {
-  const row = state.activity?.needs.find(row => row.id === id);
+  const row = currentNeeds().find(row => row.id === id);
   if (!row || pendingNeeds.has(id)) return;
   if (row.action === 'details') {
     if (!openedNeeds.delete(id)) openedNeeds.add(id);
@@ -335,6 +364,16 @@ async function openNeed(id) {
     pendingNeeds.delete(id);
     renderActivity();
   }
+}
+
+function dismissNeed(id) {
+  const row = currentNeeds().find(row => row.id === id);
+  if (!row || pendingNeeds.has(id)) return;
+  dismissedNeeds.set(id, needOccurrence(row));
+  try { localStorage.setItem(DISMISS_KEY, JSON.stringify([...dismissedNeeds])); } catch {}
+  openedNeeds.delete(id);
+  needErrors.delete(id);
+  renderActivity();
 }
 
 function setView(view, workerId) {
@@ -376,6 +415,7 @@ function setView(view, workerId) {
     render();
     if (!reduced && !preview.static) liveFrame = requestAnimationFrame(loop);
   }
+  panView.setView(state.view);
 }
 
 for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
@@ -386,6 +426,8 @@ for (const b of $('activity-tabs').querySelectorAll('button')) b.addEventListene
   loadHistory();
 });
 $('activity-list').addEventListener('click', event => {
+  const dismiss = event.target.closest('[data-dismiss]');
+  if (dismiss) return dismissNeed(dismiss.dataset.dismiss);
   const button = event.target.closest('[data-need]');
   if (button) openNeed(button.dataset.need);
 });
@@ -434,7 +476,7 @@ async function start() {
     state.snapshot = shiftTimes(raw, Date.now());
     state.activity = { days: [], checks: [], needs: (state.snapshot.claude ?? []).filter(session => session.state === 'wait')
       .map(session => ({ ...session, at: session.lastToolAt ?? session.startedAt, source: 'Claude',
-        reason: 'Waiting for input or permission', action: 'focus' })) };
+        occurrence: `fixture:${name}:${session.id}`, active: true, reason: 'Waiting for input or permission', action: 'focus' })) };
     $('connection-panel').textContent = 'Connections are checked in the app.';
     const sel = new URLSearchParams(location.search).get('sel');
     if (sel) state.selected = sel;

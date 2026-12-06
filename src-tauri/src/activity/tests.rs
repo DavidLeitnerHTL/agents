@@ -21,6 +21,7 @@ fn observes_distinct_waits_and_finishes_without_replaying_snapshots() {
     assert!(history.snapshot(&snapshot("run", 1, 1)).is_empty());
     let first = history.snapshot(&snapshot("wait", 4, 2));
     assert_eq!(first[0].at, time(2));
+    assert_eq!(serde_json::to_value(first[0].for_window()).unwrap()["active"], true);
     assert_eq!(history.snapshot(&snapshot("wait", 6, 5))[0].at, time(2));
     history.snapshot(&snapshot("idle", 8, 8));
     history.snapshot(&snapshot("wait", 10, 10));
@@ -115,6 +116,8 @@ fn deduplicates_run_receipts_and_restores_scheduled_resets_after_reopening() {
             "startedAt": time(1), "endedAt": time(9), "outcome": "failed"
         }}}}),
     );
+    let provisional = history.failures(time(10));
+    assert_eq!(provisional.len(), 1);
     history.log(&json!({"ts": time(10), "provider": "codex", "account": "A",
         "title": "Example task", "project": "Example", "durationSec": 9, "exit": 1}));
     history.resets([("Codex A".into(), "Limit".into(), time(20))], time(10));
@@ -129,8 +132,32 @@ fn deduplicates_run_receipts_and_restores_scheduled_resets_after_reopening() {
     );
     assert_eq!(events[0].at, time(20));
     assert_eq!(history.failures(time(22)).len(), 1);
+    assert!(!history.failures(time(22))[0].active);
+    assert_eq!(history.failures(time(22))[0].id, provisional[0].id);
+    assert_eq!(serde_json::to_value(history.failures(time(22))[0].for_window()).unwrap()["occurrence"],
+        serde_json::to_value(provisional[0].for_window()).unwrap()["occurrence"]);
     history.save(&path).unwrap();
     assert_eq!(History::load(&path).unwrap().events(day(time(20))).len(), 2);
+}
+
+#[test]
+fn findings_keep_their_occurrence_across_restarts_and_remain_in_history() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("history.json");
+    let mut history = History::default();
+    let open = |at| json!({"updatedAt": at, "supervisor": {"open": ["Check output"]}});
+    let first = history.findings(Some(&open(time(1))), &[], time(1));
+    assert!(!first[0].active);
+    history.save(&path).unwrap();
+    let mut history = History::load(&path).unwrap();
+    assert!(history.findings(None, &[], time(2)).is_empty());
+    let same = history.findings(Some(&open(time(3))), &[], time(3));
+    assert_eq!(same[0].at, first[0].at);
+    assert_eq!(history.events(day(time(3))).len(), 1);
+    history.findings(Some(&json!({"supervisor": {"open": []}})), &[], time(4));
+    let again = history.findings(Some(&open(time(5))), &[], time(5));
+    assert_eq!(again[0].at, time(5));
+    assert_eq!(history.events(day(time(5))).len(), 2);
 }
 
 #[test]
@@ -187,7 +214,7 @@ fn cos_polls_only_status_endpoints_and_reads_session_metadata_incrementally() {
                 "connection": {"state": "connected"}}),
             ),
         ];
-        for (route, response) in routes.into_iter().cycle().take(8) {
+        for (route, response) in routes.into_iter().cycle().take(12) {
             let (mut stream, _) = listener.accept().unwrap();
             stream
                 .set_read_timeout(Some(std::time::Duration::from_secs(2)))
@@ -224,6 +251,7 @@ fn cos_polls_only_status_endpoints_and_reads_session_metadata_incrementally() {
     assert_eq!(result.needs.len(), 1);
     assert_eq!(result.needs[0].reason, "Waiting for tool approval");
     assert_eq!(result.needs[0].at, at);
+    assert!(result.needs[0].active);
     session["finishTurn"]["startedAt"] = json!(time(6).timestamp_millis());
     session["updatedAt"] = json!(time(7).timestamp_millis());
     session["approvalWaitingAt"] = Value::Null;
@@ -231,6 +259,7 @@ fn cos_polls_only_status_endpoints_and_reads_session_metadata_incrementally() {
     let result = sessions.poll(&profile, &[], &Value::Null, time(11));
     assert_eq!(result.needs[0].reason, "Chat error");
     assert_eq!(result.needs[0].at, time(7));
+    assert!(result.needs[0].active);
     session["activeTurnId"] = json!("next-turn");
     session["finishTurn"] =
         json!({"turnId": "next-turn", "startedAt": time(12).timestamp_millis()});
@@ -256,6 +285,22 @@ fn cos_polls_only_status_endpoints_and_reads_session_metadata_incrementally() {
         .poll(&profile, &[], &Value::Null, time(16))
         .needs
         .is_empty());
+    session["activeTurnId"] = Value::Null;
+    session["lastTurnEndAt"] = json!(time(16).timestamp_millis());
+    session["lastTurnOutcome"] = json!("stalled");
+    std::fs::write(&meta, session.to_string()).unwrap();
+    let result = sessions.poll(&profile, &[], &Value::Null, time(17) + chrono::Duration::hours(13));
+    assert_eq!(result.needs[0].reason, "Chat stalled");
+    assert!(!result.needs[0].active);
+    session["conversationId"] = json!("another-conversation");
+    session["activeTurnId"] = json!("test-turn");
+    session["finishTurn"] = json!({"turnId": "test-turn", "startedAt": time(6).timestamp_millis()});
+    session["approvalWaitingAt"] = Value::Null;
+    session["lastTurnEndAt"] = Value::Null;
+    std::fs::write(&meta, session.to_string()).unwrap();
+    let result = sessions.poll(&profile, &[], &Value::Null, time(18) + chrono::Duration::hours(25));
+    assert_eq!(result.needs[0].reason, "Chat error");
+    assert!(result.needs[0].active);
     assert_eq!(std::fs::read_to_string(journal).unwrap(), journal_bytes);
     server.join().unwrap();
 }

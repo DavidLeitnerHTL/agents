@@ -1,4 +1,4 @@
-use super::{array, date, day, label, text, Need, Target, Time, Value};
+use super::{array, date, day, label, orchestra, text, Need, Target, Time, Value, Worker};
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -14,6 +14,7 @@ pub(super) enum Kind {
     Failed,
     Reset,
     Fallback,
+    Finding,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
@@ -22,6 +23,8 @@ pub(super) struct Receipt {
     started: Time,
     exit: Option<i64>,
     findings: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    need_id: Option<String>,
 }
 
 #[derive(Clone, Deserialize, PartialEq, Serialize)]
@@ -50,6 +53,8 @@ pub(super) struct History {
     days: BTreeMap<NaiveDate, Vec<Event>>,
     claude: BTreeMap<String, ClaudeState>,
     pending: Vec<Reset>,
+    #[serde(default)]
+    finding_since: BTreeMap<String, Time>,
     #[serde(skip)]
     pub(super) revision: u64,
     #[serde(skip)]
@@ -89,7 +94,7 @@ impl History {
         self.days.get(&day).map(Vec::as_slice).unwrap_or_default()
     }
 
-    fn add(&mut self, event: Event) {
+    fn add(&mut self, mut event: Event) {
         let date = day(event.at);
         let older = date.pred_opt().unwrap_or(date);
         let newer = date.succ_opt().unwrap_or(date);
@@ -106,6 +111,10 @@ impl History {
                         .is_some()
                 {
                     return;
+                }
+                // A final log receipt replaces provisional snapshot metadata, not the alert identity.
+                if let Some(receipt) = &mut event.receipt {
+                    receipt.need_id = Some(events[index].need_id());
                 }
                 events.remove(index);
                 emptied = events.is_empty().then_some(*day);
@@ -154,6 +163,7 @@ impl History {
                     source: "Claude".into(),
                     reason: "Waiting for input or permission".into(),
                     at: since,
+                    active: true,
                     target: Target::Focus(id.into()),
                 };
                 self.notice(&need, Kind::Waiting);
@@ -244,6 +254,7 @@ impl History {
                         started,
                         exit: None,
                         findings: 0,
+                        need_id: None,
                     }),
                 });
             }
@@ -261,6 +272,20 @@ impl History {
             project: need.project.clone(),
             receipt: None,
         });
+    }
+
+    pub(super) fn findings(
+        &mut self,
+        snapshot: Option<&Value>,
+        workers: &[Worker],
+        now: Time,
+    ) -> Vec<Need> {
+        let (needs, changed) = orchestra::findings(snapshot, workers, &mut self.finding_since, now);
+        self.dirty |= changed;
+        for item in &needs {
+            self.notice(item, Kind::Finding);
+        }
+        needs
     }
 
     pub(super) fn log(&mut self, log: &Value) {
@@ -314,6 +339,7 @@ impl History {
                 started,
                 exit: Some(exit),
                 findings: log["findings"].as_u64().unwrap_or_default(),
+                need_id: None,
             }),
         });
         if worker == "chat" && text(log, "fallbackFrom") == Some("codex") {
@@ -387,8 +413,9 @@ impl History {
                     _ => "Worker failed",
                 };
                 Some(Need {
-                    id: format!("run:{}", event.id),
+                    id: format!("run:{}", event.need_id()),
                     at: event.at,
+                    active: false,
                     title: event.title.clone(),
                     project: event.project.clone(),
                     source: event.source.clone(),
@@ -412,6 +439,13 @@ impl History {
 }
 
 impl Event {
+    fn need_id(&self) -> String {
+        self.receipt
+            .as_ref()
+            .and_then(|receipt| receipt.need_id.clone())
+            .unwrap_or_else(|| format!("{:?}", (&self.id, self.at, &self.source)))
+    }
+
     fn same_event(&self, old: &Self) -> bool {
         if self.kind != old.kind {
             return false;

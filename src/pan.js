@@ -1,7 +1,9 @@
 export const DEFAULT_PAN = Object.freeze({ x: 0, y: 0, zoom: 1 });
+export const MIN_ZOOM = 0.6;
+export const HOME_MARGIN = 24;
 
 const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
-const clampZoom = zoom => clamp(zoom, 0.6, 1.6);
+const clampZoom = zoom => clamp(zoom, MIN_ZOOM, 1.6);
 
 function clampAxis(offset, viewportSize, scaledSize) {
   const visible = Math.min(120, viewportSize, scaledSize);
@@ -9,9 +11,25 @@ function clampAxis(offset, viewportSize, scaledSize) {
 }
 
 export function clampPan({ x, y, zoom }, viewport, content) {
+  const left = (content.x ?? 0) * zoom;
+  const top = (content.y ?? 0) * zoom;
   return {
-    x: clampAxis(x, viewport.width, content.width * zoom),
-    y: clampAxis(y, viewport.height, content.height * zoom),
+    x: clampAxis(x + left, viewport.width, content.width * zoom) - left,
+    y: clampAxis(y + top, viewport.height, content.height * zoom) - top,
+    zoom,
+  };
+}
+
+export function homePan(viewport, content, margin = HOME_MARGIN) {
+  if (!content?.width || !content?.height || !viewport.width || !viewport.height) return DEFAULT_PAN;
+  const insetX = Math.min(margin, viewport.width / 2);
+  const insetY = Math.min(margin, viewport.height / 2);
+  const zoom = Math.max(MIN_ZOOM, Math.min(1,
+    (viewport.width - 2 * insetX) / content.width,
+    (viewport.height - 2 * insetY) / content.height));
+  return {
+    x: (viewport.width - content.width * zoom) / 2 - (content.x ?? 0) * zoom,
+    y: insetY - (content.y ?? 0) * zoom,
     zoom,
   };
 }

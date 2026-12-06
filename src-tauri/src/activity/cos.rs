@@ -92,7 +92,6 @@ impl Session {
             }
             return error
                 .filter(current)
-                .filter(|at| recent(*at))
                 .map(|at| (at, "Chat error"));
         }
         let reason = match self.last_turn_outcome.as_deref()? {
@@ -417,6 +416,7 @@ impl Sessions {
                 ),
                 project,
                 at,
+                active: session.active_turn_id.is_some(),
                 reason: reason.into(),
                 target: Target::Cos(profile.name, Some(id.clone())),
             });

@@ -8,7 +8,7 @@ mod tests;
 
 use chrono::{DateTime, Local, NaiveDate, Utc};
 use history::{Event, History, Kind};
-use orchestra::{codex_checks, findings, orchestra_dir, profiles, workers, Worker};
+use orchestra::{codex_checks, orchestra_dir, profiles, workers, Worker};
 use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
@@ -107,6 +107,7 @@ enum Target {
 struct Need {
     id: String,
     at: Time,
+    active: bool,
     title: String,
     project: String,
     source: String,
@@ -123,7 +124,8 @@ impl Need {
         };
         serde_json::json!({ "id": self.id, "at": self.at, "title": self.title,
             "project": self.project, "source": self.source, "reason": self.reason,
-            "action": action, "detail": detail })
+            "active": self.active, "action": action, "detail": detail,
+            "occurrence": self.id.starts_with("run:").then_some(&self.id) })
     }
 }
 
@@ -253,7 +255,6 @@ pub(crate) fn start(
         let writable = matches!(&loaded, Ok(Some(_)));
         let mut history = loaded.ok().flatten().unwrap_or_default();
         let mut cursor = history::LogCursor::default();
-        let mut seen_findings = BTreeMap::new();
         let mut last_snapshot = None;
         let mut claude_needs = Vec::new();
         let mut published_history = Arc::new(history.clone());
@@ -277,7 +278,7 @@ pub(crate) fn start(
             } else {
                 Vec::new()
             };
-            needs.extend(findings(live, &workers, &mut seen_findings, now));
+            needs.extend(history.findings(live, &workers, now));
             let mut checks = vec![if live.is_some() {
                 Check::ready("V-Notch", "Publishing")
             } else {

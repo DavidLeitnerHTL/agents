@@ -5,7 +5,7 @@ const dayFormat = new Intl.DateTimeFormat('en-US', {
   weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
 });
 const resetFormat = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
-const eventLabels = { waiting: 'Waiting', finished: 'Finished', failed: 'Failed', reset: 'Limit reset', fallback: 'Fallback to CoS' };
+const eventLabels = { waiting: 'Waiting', finished: 'Finished', failed: 'Failed', reset: 'Limit reset', fallback: 'Fallback to CoS', finding: 'Review finding' };
 const actions = { focus: 'Focus', cos: 'Focus CoS', details: 'Open details' };
 
 function time(at, format = clock) {
@@ -31,10 +31,14 @@ export function needsHtml(rows, opened = new Set(), errors = new Map(), pending 
         <p class="${row.reason.startsWith('Waiting') ? 'tone-wait' : ''}">${esc(row.reason)}</p>
         ${time(row.at, at => resetFormat.format(new Date(at)))}
       </div>
-      <button type="button" class="btn" data-need="${esc(row.id)}"
-        ${row.action === 'details' ? `aria-expanded="${show}"` : ''}${pending.has(row.id) ? ' disabled' : ''}>
-        ${show ? 'Close details' : action}
-      </button>
+      <div class="activity-actions">
+        <button type="button" class="btn" data-need="${esc(row.id)}"
+          ${row.action === 'details' ? `aria-expanded="${show}"` : ''}${pending.has(row.id) ? ' disabled' : ''}>
+          ${show ? 'Close details' : action}
+        </button>
+        <button type="button" class="activity-dismiss" data-dismiss="${esc(row.id)}"
+          aria-label="Dismiss ${esc(row.title)}"${pending.has(row.id) ? ' disabled' : ''}>Dismiss</button>
+      </div>
     </li>`;
   }).join('')}</ul>` : '<p class="activity-empty">Nothing needs you</p>';
 }
