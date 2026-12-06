@@ -18,6 +18,7 @@
           <button type="button" data-view="runs" aria-pressed="false" aria-controls="runs">Runs</button>
           <button type="button" data-view="activity" aria-pressed="false" aria-controls="activity">Needs You</button>
           <button type="button" data-view="tokens" aria-pressed="false" aria-controls="tokens">Tokens</button>
+          <button type="button" data-view="accounts" aria-pressed="false" aria-controls="accounts">Accounts</button>
         </nav>
         <div class="states" id="header"></div>
         <p class="usage-status" id="usage-status" role="status" hidden></p>
@@ -225,6 +226,48 @@
       </div>
     </main>
     <main class="usage scroll" id="tokens" aria-label="Tokens" hidden></main>
+    <main class="accounts scroll" id="accounts" aria-label="Accounts" hidden>
+      <div class="accounts-content">
+        <div class="accounts-header">
+          <div><h1>Accounts</h1><p class="account-meta">Local readiness and limits. Last reported usage may lag behind the provider.</p></div>
+          <div class="account-actions"><span class="account-meta" id="account-checked"></span><button type="button" class="btn" id="account-refresh">Refresh</button></div>
+        </div>
+        <div class="accounts-toolbar">
+          <form id="account-add">
+            <label for="account-name">New Codex slot</label>
+            <input id="account-name" maxlength="16" placeholder="e.g. C" autocomplete="off" required>
+            <button type="submit" class="btn">Add account</button>
+          </form>
+          <div class="account-actions"><span id="account-preference">New tasks use automatic routing</span><button type="button" class="btn" id="account-auto">Use automatic</button></div>
+        </div>
+        <p id="account-status" role="status" class="account-status" hidden></p>
+        <div class="account-confirm" id="account-confirm" hidden>
+          <p id="account-confirm-text"></p>
+          <div class="account-actions"><button type="button" class="btn" id="account-confirm-no">Cancel</button><button type="button" class="btn" id="account-confirm-yes">Continue</button></div>
+        </div>
+        <div id="account-list"></div>
+        <section class="account-group account-info">
+          <div class="account-pi" id="account-pi">
+            <div class="account-card-head"><h3>Raspberry Pi</h3><span class="account-meta" id="account-pi-state">Checking…</span></div>
+            <div id="account-pi-details"></div>
+            <form id="account-pi-config" class="account-actions" hidden>
+              <label for="account-pi-host">SSH destination</label>
+              <input id="account-pi-host" placeholder="user@host" maxlength="180" autocomplete="off" required>
+              <button type="submit" class="btn">Save</button>
+              <button type="button" class="btn" id="account-pi-cancel">Cancel</button>
+            </form>
+            <button type="button" class="btn" id="account-pi-edit">Configure SSH</button>
+            <p class="account-meta">Uses the dashboard's SSH connection and existing Pi CLI installations. The dashboard itself has no AI API.</p>
+          </div>
+          <details class="account-help">
+            <summary>How sign-in and routing work</summary>
+            <p>Codex slots use Orchestra's browser login. A slot sharing the default Codex home uses the same local CLI login. CoS uses its own browser and tunnel; open the matching profile to sign in separately.</p>
+            <p>Preferred slots are used when available; other slots and CoS remain eligible for automatic fallback. Removing a slot unregisters it without deleting its home.</p>
+            <p>On the Pi, use the provider's own device or browser login. Agents never exports credentials.</p>
+          </details>
+        </section>
+      </div>
+    </main>
     <main class="activity scroll" id="activity" aria-label="Needs You" hidden>
       <div class="activity-content">
         <h1 id="activity-title">Needs You</h1>

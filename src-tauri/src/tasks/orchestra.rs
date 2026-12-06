@@ -26,7 +26,7 @@ struct ChatAccount {
     until: Option<String>,
 }
 
-pub(super) fn scripts() -> Result<PathBuf, String> {
+pub(crate) fn scripts() -> Result<PathBuf, String> {
     let path = std::env::var_os("AGENTS_ORCHESTRA")
         .map(PathBuf::from)
         .or_else(|| {
@@ -43,7 +43,7 @@ pub(super) fn scripts() -> Result<PathBuf, String> {
     }
 }
 
-pub(super) fn node() -> Result<Command, String> {
+pub(crate) fn node() -> Result<Command, String> {
     let path = std::env::var_os("PATH").unwrap_or_default();
     let executable = std::env::split_paths(&path)
         .filter(|dir| dir.is_absolute())
@@ -73,6 +73,7 @@ pub(super) fn preview(effort: Effort) -> Result<Preview, String> {
         ])
         .arg(scripts()?)
         .arg(effort.as_str())
+        .arg(crate::accounts::preferred()?.unwrap_or_default())
         .output()
         .map_err(|error| format!("Could not run Node.js: {error}"))?;
     if !output.status.success() {
@@ -86,7 +87,7 @@ pub(super) fn preview(effort: Effort) -> Result<Preview, String> {
         .map_err(|error| format!("Orchestra returned an invalid route: {error}"))
 }
 
-pub(super) fn worker_args(task: &Task, title: &str, prompt: &Path) -> Vec<OsString> {
+pub(super) fn worker_args(task: &Task, title: &str, prompt: &Path, preferred: Option<&str>) -> Vec<OsString> {
     let mut prompt_arg = OsString::from("--prompt-file=");
     prompt_arg.push(prompt);
     let mut args = vec![
@@ -100,6 +101,9 @@ pub(super) fn worker_args(task: &Task, title: &str, prompt: &Path) -> Vec<OsStri
     }
     if let Some(effort) = task.effort {
         args.push(format!("--effort={}", effort.as_str()).into());
+    }
+    if let Some(preferred) = preferred {
+        args.push(format!("--prefer-account={preferred}").into());
     }
     args
 }
@@ -138,6 +142,7 @@ pub(super) fn launch(
     prompt: &str,
 ) -> Result<String, String> {
     let script = scripts()?.join("run-worker.mjs");
+    let preferred = crate::accounts::preferred()?;
     let mut command = node()?;
     #[cfg(windows)]
     {
@@ -170,7 +175,7 @@ pub(super) fn launch(
             "--",
         ])
         .arg(script)
-        .args(worker_args(task, title, &input))
+        .args(worker_args(task, title, &input, preferred.as_deref()))
         .stdout(output)
         .stderr(log)
         .spawn()

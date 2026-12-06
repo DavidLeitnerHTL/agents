@@ -31,7 +31,7 @@ function fallbackText(plan, write) {
     return `${account.name} ${detail}${time ? ' until ' + time : ''}`;
   }).join(', ');
   const access = write ? '' : ' CoS gets a read-only instruction. Codex enforces access in its sandbox.';
-  if (plan.route.provider === 'chat') return `All Codex slots are marked full. CoS chooses a slot at launch (${slots}).${access}`;
+  if (plan.route.provider === 'chat') return `Codex slots are unavailable. CoS chooses a slot at launch (${slots}).${access}`;
   if (plan.chatStatus === 'exhausted') return `CoS fallback is paused while its slots are at their limits (${slots}).${access}`;
   return `If Codex reaches a limit, Orchestra tries another slot, then CoS with its latest ChatGPT model on high (${slots}).${access}`;
 }

@@ -17,6 +17,22 @@ including while its window is hidden to the tray.
 
 Open **Connections** in the header to check V-Notch, both CoS profiles and Codex reset times.
 
+Open **Accounts** for Claude, every configured Codex slot, the default Codex home when separate,
+and CoS profiles. It shows reported limits, reset times, connection state and unknown/stale data
+separately. CoS does not expose usage percentages. Refresh uses Orchestra's own Claude budget cache
+and the Codex app-server's account and rate-limit reads. If live reads fail, historical session
+reports are labeled as such; they do not prove current readiness.
+**Add account** and **Replace** open Orchestra's guided Chrome login; **Remove** unregisters a slot
+without deleting its credentials or transcripts. **Prefer** selects a first choice for new Tasks
+without preventing automatic fallback. These actions need the updated Orchestra scripts.
+If a slot already uses the default Codex home, it shares that local login. Other tools and devices
+need their own supported sign-in flow: open the matching CoS profile to authenticate it separately.
+The Raspberry Pi card checks the existing dashboard SSH connection for Codex and Claude CLI sign-in
+status and opens the official login in Windows Terminal for a signed-out CLI. Configure the SSH
+destination as user@host (or set AGENTS_PI_HOST / PI_HOST); the key is PI_KEY or ~/.ssh/id_pi.
+The host key must already be trusted. The dashboard itself has no AI account API.
+Agents does not transfer credentials or claim a universal single sign-in.
+
 Open **Tasks** to pick a recent project or browse for a folder. Enter the task, select read-only or
 write access, and optionally set the effort. Review the planned route before starting. Agents uses
 Orchestra's account ranking and model resolution. CoS reserves its slot and selects its model at

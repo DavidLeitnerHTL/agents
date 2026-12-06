@@ -8,7 +8,7 @@ fn worker_arguments_keep_dash_titles_and_paths_literal() {
         write: true,
         effort: Some(Effort::High),
     };
-    let args = orchestra::worker_args(&task, "--anything", Path::new(r"C:\App Data\prompt.txt"));
+    let args = orchestra::worker_args(&task, "--anything", Path::new(r"C:\App Data\prompt.txt"), None);
     assert_eq!(
         args,
         [
@@ -21,6 +21,18 @@ fn worker_arguments_keep_dash_titles_and_paths_literal() {
         ]
         .map(std::ffi::OsString::from)
     );
+}
+
+#[test]
+fn preference_is_a_single_literal_argument_and_keeps_automatic_fallback() {
+    let task = Task {
+        folder: r"C:\Work".into(),
+        write: false,
+        effort: None,
+    };
+    let args = orchestra::worker_args(&task, "Review", Path::new("prompt.txt"), Some("B"));
+    assert!(args.contains(&std::ffi::OsString::from("--prefer-account=B")));
+    assert!(!args.iter().any(|arg| arg.to_string_lossy().starts_with("--account=")));
 }
 
 #[test]

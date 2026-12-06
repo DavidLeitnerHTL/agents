@@ -8,6 +8,7 @@
       "../src/index.html",
       "../src/app.css",
       "../src/app.js",
+      "../src/accounts-view.js",
       "../src/tasks-view.js",
       "../src/runs-view.js",
       "../src/projects-view.js",

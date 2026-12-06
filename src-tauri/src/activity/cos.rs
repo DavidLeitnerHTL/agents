@@ -506,7 +506,7 @@ fn connection(
     Check::ready(name, "Connected")
 }
 
-pub(super) fn focus(profile: &Profile, session: Option<&str>) -> std::result::Result<(), String> {
+pub(crate) fn focus(profile: &Profile, session: Option<&str>) -> std::result::Result<(), String> {
     let api = Api::new(&profile.dir).ok_or("CoS is unavailable")?;
     api.health().ok_or("CoS is unavailable")?;
     if session.is_some_and(|id| reveal_session(profile, id)) {

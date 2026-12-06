@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod accounts;
+mod accounts_pi;
 mod actions;
 mod activity;
 mod orchestra_log;
@@ -117,6 +119,7 @@ fn main() {
         .manage(runs_store.clone())
         .manage(projects_store.clone())
         .manage(tasks::Store::default())
+        .manage(accounts::Store::default())
         .invoke_handler(tauri::generate_handler![
             get_snapshot, action, usage::usage_summary, usage::export::usage_export, activity::activity_dashboard,
             activity::activity_day, activity::activity_open,
@@ -125,7 +128,9 @@ fn main() {
             tasks::task_follow_up, runs::run_history, runs::run_review,
             projects::project_status, projects::project_desk, projects::project_search,
             projects::project_pin, projects::project_open, projects::project_passages,
-            projects::project_handoff
+            projects::project_handoff, accounts::accounts_dashboard, accounts::accounts_prefer,
+            accounts::accounts_manage, accounts::accounts_open_cos, accounts_pi::accounts_pi_status,
+            accounts_pi::accounts_pi_configure, accounts_pi::accounts_pi_login
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {

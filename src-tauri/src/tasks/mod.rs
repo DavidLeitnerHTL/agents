@@ -1,5 +1,5 @@
 mod followup;
-mod orchestra;
+pub(crate) mod orchestra;
 #[cfg(test)]
 mod tests;
 
@@ -174,7 +174,7 @@ fn read_json<T: DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&data)).ok()
 }
 
-fn write_json(path: &Path, data: &impl Serialize) -> Result<(), String> {
+pub(crate) fn write_json(path: &Path, data: &impl Serialize) -> Result<(), String> {
     let tmp = stage_json(path, data)?;
     tmp.persist(path).map_err(|e| e.error.to_string())?;
     Ok(())

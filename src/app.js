@@ -6,11 +6,13 @@ import { connectionsHtml, historyDaysHtml, historyHtml, needsHtml } from './acti
 import { connectTasks } from './tasks-view.js';
 import { connectRuns } from './runs-view.js';
 import { connectProjects } from './projects-view.js';
+import { connectAccounts } from './accounts-view.js';
 
 const tauri = window.__TAURI__;
 const $ = id => document.getElementById(id);
 const showTasks = connectTasks(tauri ? (command, args) => tauri.core.invoke(command, args) : null);
 const runs = connectRuns(tauri ? (command, args) => tauri.core.invoke(command, args) : null);
+const showAccounts = connectAccounts(tauri ? (command, args) => tauri.core.invoke(command, args) : null);
 const projects = connectProjects(tauri ? (command, args) => tauri.core.invoke(command, args) : null, {
   live(node) {
     state.selected = node;
@@ -336,18 +338,20 @@ async function openNeed(id) {
 }
 
 function setView(view, workerId) {
-  state.view = ['tokens', 'activity', 'tasks', 'runs', 'projects'].includes(view) ? view : 'live';
+  state.view = ['tokens', 'activity', 'tasks', 'runs', 'projects', 'accounts'].includes(view) ? view : 'live';
   const tokens = state.view === 'tokens';
   const activity = state.view === 'activity';
   const tasks = state.view === 'tasks';
   const reviewingRuns = state.view === 'runs';
   const projectDesk = state.view === 'projects';
+  const accounts = state.view === 'accounts';
   try { localStorage.setItem('agents.view', state.view); } catch {}
   document.body.classList.toggle('view-tokens', tokens);
   document.body.classList.toggle('view-activity', activity);
   document.body.classList.toggle('view-tasks', tasks);
   document.body.classList.toggle('view-runs', reviewingRuns);
   document.body.classList.toggle('view-projects', projectDesk);
+  document.body.classList.toggle('view-accounts', accounts);
   for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === state.view));
   for (const id of ['header', 'live-range', 'board', 'timeline', 'inspector']) $(id).hidden = state.view !== 'live';
   for (const id of ['usage-status', 'usage-range', 'usage-export', 'tokens']) $(id).hidden = !tokens;
@@ -356,9 +360,11 @@ function setView(view, workerId) {
   $('tasks').hidden = !tasks;
   for (const id of ['runs-tabs', 'runs']) $(id).hidden = !reviewingRuns;
   for (const id of ['project-tabs', 'projects']) $(id).hidden = !projectDesk;
+  $('accounts').hidden = !accounts;
   showTasks(tasks, workerId);
   runs.show(reviewingRuns);
   projects.show(projectDesk);
+  showAccounts(accounts);
   cancelAnimationFrame(liveFrame);
   if (tokens) {
     if (!state.usage) showUsageStatus(progressText(null, true));

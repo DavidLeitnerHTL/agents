@@ -145,6 +145,14 @@ struct State {
 #[derive(Default)]
 pub(crate) struct Store(Mutex<State>);
 
+pub(crate) fn connection_checks(store: &Store) -> Vec<Value> {
+    store.0.lock().unwrap().dashboard.as_ref()
+        .map(|dashboard| dashboard.checks.iter()
+            .filter(|check| check.name.starts_with("CoS "))
+            .map(|check| serde_json::json!(check)).collect())
+        .unwrap_or_default()
+}
+
 #[tauri::command]
 pub(crate) async fn activity_dashboard(
     store: tauri::State<'_, Shared>,
