@@ -442,15 +442,16 @@ impl Index {
     }
 
     pub(super) fn title_info(&self, session: &Session) -> Result<TitleInfo> {
+        const PREVIEW_LIMIT: usize = 4_096;
         let path = (session.provider != Provider::Cos).then(|| session.source.to_string_lossy());
-        let prompt: Option<String> = self
+        let mut prompt: Option<String> = self
             .0
             .prepare_cached(
-                "SELECT body FROM visible_messages
+                "SELECT substr(body,1,?3) FROM visible_messages
              WHERE session=?1 AND role='user' AND (?2 IS NULL OR path=?2)
              ORDER BY at,id LIMIT 1",
             )?
-            .query_row(params![session.key, path], |row| row.get(0))
+            .query_row(params![session.key, path, PREVIEW_LIMIT + 1], |row| row.get(0))
             .optional()?;
         let session_title = match session.provider {
             Provider::Cos => session.named,
@@ -472,6 +473,13 @@ impl Index {
             }
             Provider::Codex => session.named && prompt.is_none(),
         };
+        if let Some(prompt) = &mut prompt {
+            if prompt.chars().count() > PREVIEW_LIMIT {
+                let end = prompt.char_indices().nth(PREVIEW_LIMIT - 1).unwrap().0;
+                prompt.truncate(end);
+                prompt.push('…');
+            }
+        }
         Ok(TitleInfo {
             worker_title: session.worker_title.clone(),
             session_title: (session_title && !session.title.is_empty())

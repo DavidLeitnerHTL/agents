@@ -1,5 +1,5 @@
 import { COLORS, esc, originalTitleHtml } from './render.js';
-import { enterView, loadingLines, replaceContent } from './motion.js';
+import { enterView, loadingLines, replaceContent, replaceMarkup } from './motion.js';
 import { resolveTitle } from './titles.js';
 
 const providerName = { claude: 'Claude', codex: 'Codex', cos: 'CoS' };
@@ -288,9 +288,9 @@ export function connectProjects(invoke, { live, review }) {
           query: message ? lastQuery : null,
         });
       if (ticket !== readRequest || !visible) return;
-      body.innerHTML = handoff ? `<pre>${esc(result)}</pre>` : originalHtml + result.map(row => `<section class="project-passage">
+      replaceMarkup(body, handoff ? `<pre>${esc(result)}</pre>` : originalHtml + result.map(row => `<section class="project-passage">
         <h2>${row.role === 'assistant' ? 'Answer' : 'Prompt'}${row.preview === 'excerpt' ? ' · Matching excerpt' : row.preview === 'truncated' ? ' · Truncated preview' : ''}</h2><pre>${esc(row.text)}</pre>
-      </section>`).join('');
+      </section>`).join(''));
       $('project-reader-status').textContent = !handoff && !result.length
         ? message ? 'This matching message is no longer available. Return to search to refresh.' : 'No indexed messages in this session.'
         : '';
@@ -299,7 +299,7 @@ export function connectProjects(invoke, { live, review }) {
     } catch (error) {
       if (ticket === readRequest) {
         $('project-reader-status').textContent = String(error);
-        body.innerHTML = originalHtml;
+        replaceMarkup(body, originalHtml);
       }
     }
   }

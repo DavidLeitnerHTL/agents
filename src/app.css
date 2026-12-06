@@ -499,11 +499,17 @@ body.static :is(button:enabled, summary, .node):active { transform: none; }
   cursor: pointer;
   font-size: 0.85em;
 }
+.original-title summary:hover { text-decoration: underline; }
 .original-title pre {
   margin: 0.4rem 0 0;
   max-height: 16rem;
   overflow: auto;
   overflow-wrap: anywhere;
   white-space: pre-wrap;
+  user-select: text;
   font: inherit;
+}
+.original-title pre:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
 }

@@ -83,14 +83,38 @@ function visibleRect(element) {
     && rect.bottom > 0 && rect.top < document.documentElement.clientHeight ? rect : null;
 }
 
+export function replaceMarkup(container, html) {
+  const rowKey = details => details.closest('[data-motion-row]')?.dataset.motionRow;
+  const saved = new Map();
+  for (const details of container.querySelectorAll('details.original-title')) {
+    if (details.closest('.motion-exit')) continue;
+    const active = document.activeElement;
+    const focus = details.contains(active) ? active.tagName.toLowerCase() : null;
+    if (details.open || focus) {
+      saved.set(rowKey(details), {
+        open: details.open, focus, scroll: details.querySelector('pre').scrollTop,
+      });
+    }
+  }
+  container.innerHTML = html;
+  if (!saved.size) return;
+  for (const details of container.querySelectorAll('details.original-title')) {
+    const previous = saved.get(rowKey(details));
+    if (!previous) continue;
+    details.open = previous.open;
+    details.querySelector('pre').scrollTop = previous.scroll;
+    if (previous.focus) details.querySelector(previous.focus)?.focus({ preventScroll: true });
+  }
+}
+
 export function replaceContent(container, html) {
   if (!container.getClientRects().length || !motionAllowed()) {
-    container.innerHTML = html;
+    replaceMarkup(container, html);
     return;
   }
   const oldRows = container.querySelectorAll('[data-motion-row]');
   if (oldRows.length > MAX_ANIMATED_ROWS) {
-    container.innerHTML = html;
+    replaceMarkup(container, html);
     return;
   }
   const metrics = new Map();
@@ -104,7 +128,7 @@ export function replaceContent(container, html) {
     const rect = visibleRect(element);
     before.set(element.dataset.motionRow, { element, rect });
   }
-  container.innerHTML = html;
+  replaceMarkup(container, html);
 
   const rows = container.querySelectorAll('[data-motion-row]');
   if (rows.length <= MAX_ANIMATED_ROWS && (rows.length || before.size)) {

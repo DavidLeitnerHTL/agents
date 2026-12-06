@@ -41,6 +41,26 @@ fn title_context_keeps_the_first_prompt_beside_a_claude_session_title() {
 }
 
 #[test]
+fn title_context_bounds_large_prompts_without_changing_the_indexed_message() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("session.jsonl");
+    let prompt = format!("Check the hinges.\n{}\nFinal calibration.", "é".repeat(12_000));
+    lines(
+        &file,
+        &[json!({"type":"user","sessionId":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+            "uuid":"prompt","message":{"content":prompt}})],
+    );
+    let mut index = Index::writer(&temp.path().join("index.sqlite")).unwrap();
+    index.import(&sources::Job::claude(file, None)).unwrap();
+    let hit = index.search("final calibration").unwrap().remove(0);
+    let preview = hit.session.title_info.unwrap().prompt.unwrap();
+    assert!(preview.starts_with("Check the hinges.\n"));
+    assert!(preview.ends_with('\u{2026}'));
+    assert!(preview.chars().count() <= 4_096);
+    assert_eq!(index.search("final calibration").unwrap().len(), 1);
+}
+
+#[test]
 fn cos_title_context_uses_the_worker_link_and_ignores_generated_meta_titles() {
     let temp = tempfile::tempdir().unwrap();
     let meta = temp.path().join("meta.json");

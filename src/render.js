@@ -20,7 +20,7 @@ const timeSpan = (item, nowMs, showElapsed = false) => {
 };
 const title = ({ text, original }) => `<div class="title" title="${esc(original)}">${esc(text)}</div>`;
 export const originalTitleHtml = ({ text, original }) => original && original.trim() !== text
-  ? `<details class="original-title"><summary>Original text</summary><pre>${esc(original)}</pre></details>` : '';
+  ? `<details class="original-title"><summary>Original text</summary><pre tabindex="0">${esc(original)}</pre></details>` : '';
 const meta = (text, item, now, showElapsed) => `<span class="meta"><span title="${esc(text)}">${esc(text)}</span>${timeSpan(item, now, showElapsed)}</span>`;
 const accountTag = (account, short = false) =>
   `<span class="account-chip ${account.kind}" title="${esc(account.name)}">${esc(short ? account.chip : account.name)}</span>`;
@@ -125,7 +125,7 @@ export function inspectorHtml(vm, key, error) {
   if (n.kind === 'claude') {
     body = `<h3>Sessions</h3>` + (n.sessions.map(s => {
       const sessionTitle = resolveTitle(s, 'Claude session');
-      return `<div class="item">
+      return `<div class="item" data-motion-row="session:${esc(s.id)}">
         ${title(sessionTitle)}${meta([s.project, ...s.chips].join('  '), s, vm.nowMs)}
         ${originalTitleHtml(sessionTitle)}
         ${buttons(s.id, [['focus', 'Open'], ['transcript', 'Transcript']])}</div>`;
@@ -136,7 +136,7 @@ export function inspectorHtml(vm, key, error) {
     body = `<h3>Open findings</h3>` + (n.open.map(f => `<div class="run"><i style="background:${COLORS.wait}"></i><span>${esc(f)}</span><span></span></div>`).join('') || '<p class="empty">Nothing open.</p>');
   } else {
     sub = accountTag(n.account);
-    body = `<div class="item">
+    body = `<div class="item" data-motion-row="${esc(n.key)}">
         ${meta([n.job.project, ...n.chips].filter(Boolean).join(' · '), n.job, vm.nowMs, true)}
         ${originalTitleHtml(name)}
         ${buttons(n.job.id, [['focus', 'Open'], ['transcript', 'Transcript'], ['stop', 'Stop']])}

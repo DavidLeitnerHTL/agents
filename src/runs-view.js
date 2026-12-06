@@ -1,6 +1,6 @@
 import { historyDaysHtml } from './activity-view.js';
 import { esc, originalTitleHtml } from './render.js';
-import { enterView, loadingLines, replaceContent } from './motion.js';
+import { enterView, loadingLines, replaceContent, replaceMarkup } from './motion.js';
 import { resolveTitle } from './titles.js';
 
 const providerName = provider => ({ chat: 'CoS', codex: 'Codex', claude: 'Claude', agy: 'Antigravity' })[provider] ?? provider;
@@ -209,12 +209,12 @@ export function connectRuns(invoke) {
       const resolved = data.titleInfo ? receiptTitle({ ...row, titleInfo: data.titleInfo }) : title;
       $('run-review-title').textContent = resolved.text;
       $('run-review-title').title = resolved.original;
-      content.innerHTML = reviewHtml(data, resolved);
+      replaceMarkup(content, reviewHtml(data, resolved));
       $('run-review-status').textContent = '';
     } catch (error) {
       if (selected === row) {
         $('run-review-status').textContent = String(error);
-        content.innerHTML = originalTitleHtml(title);
+        replaceMarkup(content, originalTitleHtml(title));
       }
     }
   }

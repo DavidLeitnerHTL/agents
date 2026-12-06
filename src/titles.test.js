@@ -73,6 +73,6 @@ test('all views render the shared worker title with the original prompt availabl
     assert.ok(html.includes(`title="${esc(prompt)}"`));
     assert.doesNotMatch(html, /<draft>/);
   }
-  assert.ok(inspectorHtml(vm, 'worker:run-1').includes(`<pre>${esc(prompt)}</pre>`));
-  assert.ok(reviewHtml({}, resolveTitle(run)).includes(`<pre>${esc(prompt)}</pre>`));
+  assert.ok(inspectorHtml(vm, 'worker:run-1').includes(`<pre tabindex="0">${esc(prompt)}</pre>`));
+  assert.ok(reviewHtml({}, resolveTitle(run)).includes(`<pre tabindex="0">${esc(prompt)}</pre>`));
 });

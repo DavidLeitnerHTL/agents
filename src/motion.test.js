@@ -57,3 +57,36 @@ test('large list updates do not measure each row for animation', async () => {
     globalThis.matchMedia = originalMedia;
   }
 });
+
+test('refresh preserves the open original text, its scroll position, and keyboard focus by row', async () => {
+  const { replaceMarkup } = await import('./motion.js');
+  let focused;
+  const disclosure = (id, open, scrollTop) => {
+    const body = { tagName: 'PRE', scrollTop, focus() { focused = this; } };
+    return {
+      open, body,
+      closest(selector) { return selector === '[data-motion-row]' ? { dataset: { motionRow: id } } : null; },
+      contains: element => element === body,
+      querySelector: () => body,
+    };
+  };
+  const old = disclosure('worker:one', true, 80);
+  const next = disclosure('worker:one', false, 0);
+  const other = disclosure('worker:two', false, 0);
+  let current = [old];
+  const panel = {
+    querySelectorAll: selector => current.filter(row => !selector.includes('[open]') || row.open),
+    set innerHTML(_) { current = [other, next]; },
+  };
+  const original = globalThis.document;
+  globalThis.document = { activeElement: old.body };
+  try {
+    replaceMarkup(panel, '<div>Updated</div>');
+    assert.equal(other.open, false);
+    assert.equal(next.open, true);
+    assert.equal(next.body.scrollTop, 80);
+    assert.equal(focused, next.body);
+  } finally {
+    globalThis.document = original;
+  }
+});

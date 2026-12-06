@@ -199,10 +199,10 @@ pub(crate) async fn activity_day(
     day: NaiveDate,
     store: tauri::State<'_, Shared>,
 ) -> Result<Vec<Value>, String> {
-    let history = store.0.lock().unwrap().history.clone();
+    let events = store.0.lock().unwrap().history.events(day).to_vec();
     tauri::async_runtime::spawn_blocking(move || {
         let titles = Titles::open();
-        history.events(day).iter().map(|event| event.for_window(titles.as_ref())).collect()
+        events.iter().map(|event| event.for_window(titles.as_ref())).collect()
     }).await.map_err(|error| error.to_string())
 }
 

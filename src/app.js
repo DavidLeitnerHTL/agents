@@ -9,7 +9,7 @@ import { connectTasks } from './tasks-view.js';
 import { connectRuns } from './runs-view.js';
 import { connectProjects } from './projects-view.js';
 import { connectAccounts } from './accounts-view.js';
-import { enterView, loadingLines, motionAllowed, replaceContent, updateTimer } from './motion.js';
+import { enterView, loadingLines, motionAllowed, replaceContent, replaceMarkup, updateTimer } from './motion.js';
 
 const tauri = window.__TAURI__;
 const $ = id => document.getElementById(id);
@@ -131,12 +131,14 @@ function renderInspector(vm = vmNow()) {
   const nextKey = JSON.stringify([vm.nodes[state.selected], state.error, vm.stale], layoutKey);
   if (inspectorKey === nextKey) return;
   inspectorKey = nextKey;
-  const focused = panel.contains(document.activeElement) ? document.activeElement.dataset : null;
+  const active = document.activeElement;
+  const hadFocus = panel.contains(active);
+  const focused = hadFocus && !active.closest('details.original-title') ? active.dataset : null;
   const scrollTop = panel.dataset.node === state.selected ? panel.querySelector('.scroll')?.scrollTop ?? 0 : 0;
   panel.classList.add('open');
   panel.inert = false;
   panel.dataset.node = state.selected;
-  panel.innerHTML = inspectorHtml(vm, state.selected, state.error);
+  replaceMarkup(panel, inspectorHtml(vm, state.selected, state.error));
   const scroll = panel.querySelector('.scroll');
   if (scroll) scroll.scrollTop = scrollTop;
   updateActionButtons(panel, vm.stale);
@@ -144,6 +146,8 @@ function renderInspector(vm = vmNow()) {
     const button = [...panel.querySelectorAll('button:not(:disabled)')].find(({ dataset }) =>
       dataset.action === focused.action && dataset.id === focused.id && dataset.followUp === focused.followUp);
     (button ?? panel.querySelector('[data-close]'))?.focus({ preventScroll: true });
+  } else if (hadFocus && !panel.contains(document.activeElement)) {
+    panel.querySelector('[data-close]')?.focus({ preventScroll: true });
   }
 }
 

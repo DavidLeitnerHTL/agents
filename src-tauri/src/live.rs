@@ -74,6 +74,18 @@ fn display(value: &str) -> Cow<'_, str> {
     EMAIL.replace_all(value, "[email hidden]")
 }
 
+fn redact_title(mut title: TitleInfo) -> TitleInfo {
+    for value in [&mut title.worker_title, &mut title.session_title, &mut title.prompt]
+        .into_iter()
+        .flatten()
+    {
+        if let Cow::Owned(redacted) = display(value) {
+            *value = redacted;
+        }
+    }
+    title
+}
+
 fn future(value: &Value, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
     DateTime::from_timestamp_millis(sources::time(value)).filter(|at| *at > now)
 }
@@ -173,12 +185,12 @@ fn completion(
     let mut title_info = titles
         .and_then(|titles| row.cos_title(titles))
         .unwrap_or_default();
-    title_info.worker_title = Some(display(&row.title).into_owned());
+    title_info.worker_title = Some(row.title.clone());
     title_info.prompt.get_or_insert_with(|| row.title.clone());
     Some(serde_json::json!({
         "id": row.id.strip_prefix("done:").unwrap_or(&row.id),
         "logId": row.log_id,
-        "title": display(&row.title), "titleInfo": title_info,
+        "title": display(&row.title), "titleInfo": redact_title(title_info),
         "project": display(&row.project), "kind": kind, "account": display(&account),
         "startedAt": start, "endedAt": row.ended_at, "outcome": outcome
     }))
@@ -209,7 +221,7 @@ impl Reader {
             .filter_map(|row| {
                 let id = row["id"].as_str()?;
                 let title = titles.as_ref()?.session(&format!("claude::{id}"))?;
-                Some((id.into(), title))
+                Some((id.into(), redact_title(title)))
             })
             .collect();
         let mut active = BTreeMap::new();
@@ -270,14 +282,14 @@ impl Reader {
                 })
                 .unwrap_or_default();
             if !title.trim().is_empty() {
-                title_info.worker_title = Some(display(title).into_owned());
+                title_info.worker_title = Some(title.into());
                 if title_info.prompt.is_none() {
                     title_info.prompt = Some(title.into());
                 }
             }
             active.insert(id.to_string(), serde_json::json!({
                 "id": id, "kind": kind, "account": display(&account), "title": display(title),
-                "titleInfo": title_info,
+                "titleInfo": redact_title(title_info),
                 "project": row["project"].as_str().map(display), "model": row["model"].as_str().map(display),
                 "effort": row["effort"].as_str().map(display), "startedAt": started,
                 "lastToolAt": activity.filter(|at| *at >= started),
@@ -336,13 +348,18 @@ pub(crate) fn match_transcript(home: &Path, cwd: &str, started: DateTime<Utc>) -
     if cwd.is_empty() {
         return None;
     }
-    let early = started - Duration::seconds(5);
-    let late = started + Duration::minutes(2);
+    let early = started.checked_sub_signed(Duration::seconds(5))?;
+    let late = started.checked_add_signed(Duration::minutes(2))?;
+    let local_day = |at: DateTime<Utc>| {
+        at.naive_utc()
+            .checked_add_offset(*at.with_timezone(&Local).offset())
+            .map(|local| local.date())
+    };
     let days = [
         early.date_naive(),
         late.date_naive(),
-        early.with_timezone(&Local).date_naive(),
-        late.with_timezone(&Local).date_naive(),
+        local_day(early)?,
+        local_day(late)?,
     ];
     let days: std::collections::BTreeSet<_> = days.into_iter().collect();
     let cwd = folder_key(cwd);
@@ -427,6 +444,25 @@ mod tests {
             json!("exec"),
         );
         assert_eq!(match_transcript(temp.path(), cwd, started), None);
+    }
+
+    #[test]
+    fn completion_does_not_restore_email_addresses_through_title_context() {
+        let end = Utc::now();
+        let row: Receipt = serde_json::from_value(serde_json::json!({
+            "id": "run", "title": "Check test@example.invalid", "project": "Workshop",
+            "provider": "codex", "endedAt": end, "exit": 0, "durationSec": 5.0,
+            "switchedFrom": []
+        })).unwrap();
+        let result = completion(&row, "A", end, None).unwrap();
+        assert_eq!(result["title"], "Check [email hidden]");
+        assert!(!result.to_string().contains("test@example.invalid"));
+    }
+
+    #[test]
+    fn transcript_matching_accepts_out_of_range_search_windows_without_panicking() {
+        assert_eq!(match_transcript(Path::new("unused"), "Workshop", DateTime::<Utc>::MAX_UTC), None);
+        assert_eq!(match_transcript(Path::new("unused"), "Workshop", DateTime::<Utc>::MIN_UTC), None);
     }
 
     #[test]
