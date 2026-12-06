@@ -1,4 +1,4 @@
-import { DEFAULT_PAN, clampPan, glideStep, homePan, sanitizePan, zoomAt } from './pan.js';
+import { DEFAULT_PAN, clampPan, glideStep, homePan, sanitizePan, wheelZoom, zoomAt } from './pan.js';
 import { motionTiming, tweenValue } from './motion.js';
 
 const STORAGE_KEY = 'agents.pan.v2.live';
@@ -219,17 +219,15 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
   });
 
   viewport.addEventListener('wheel', e => {
-    if (e.target.closest('.inspector')) return;
+    if (e.target.closest('.inspector, .scroll')) return;
+    const { deltaMode, deltaY } = e;
+    if (!deltaY) return;
     e.preventDefault();
     if (drag || !bounds) return;
     stopMotion();
-    const unit = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? windowSize.height : 1;
-    if (e.ctrlKey) {
-      const rect = viewport.getBoundingClientRect();
-      applyManual(zoomAt(pan, { x: e.clientX - rect.left, y: e.clientY - rect.top }, pan.zoom * Math.exp(-e.deltaY * unit * 0.002)));
-    } else {
-      move(-(e.shiftKey ? e.deltaX || e.deltaY : e.deltaX) * unit, e.shiftKey ? 0 : -e.deltaY * unit);
-    }
+    const rect = viewport.getBoundingClientRect();
+    const point = { x: e.clientX - rect.left, y: e.clientY - rect.top };
+    applyManual(zoomAt(pan, point, wheelZoom(pan.zoom, deltaY, deltaMode, windowSize.height)));
     scheduleSave();
   }, { passive: false });
 

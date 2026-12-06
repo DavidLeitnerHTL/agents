@@ -44,6 +44,12 @@ export function zoomAt(pan, point, requestedZoom) {
   };
 }
 
+export function wheelZoom(zoom, deltaY, deltaMode, pageHeight) {
+  const unit = deltaMode === 1 ? 16 : deltaMode === 2 ? pageHeight : 1;
+  const pixels = clamp(deltaY * unit, -150, 150);
+  return clampZoom(zoom * Math.exp(-pixels * 0.001));
+}
+
 export function glideStep({ x, y, vx, vy }, elapsedMs) {
   const friction = 0.013;
   const decay = Math.exp(-friction * elapsedMs);

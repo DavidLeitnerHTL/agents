@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DEFAULT_PAN, clampPan, glideStep, homePan, sanitizePan, zoomAt } from './pan.js';
+import { DEFAULT_PAN, clampPan, glideStep, homePan, sanitizePan, wheelZoom, zoomAt } from './pan.js';
 
 const viewport = { width: 900, height: 560 };
 const content = { width: 1180, height: 720 };
@@ -60,6 +60,30 @@ test('zoom keeps the stage point under the pointer fixed, including at the scale
     assert.ok(Math.abs((point.x - zoomed.x) / zoomed.zoom - (point.x - pan.x) / pan.zoom) < 1e-9);
     assert.ok(Math.abs((point.y - zoomed.y) / zoomed.zoom - (point.y - pan.y) / pan.zoom) < 1e-9);
   }
+});
+
+test('wheel zoom scales with fractional deltas in either direction', () => {
+  const zoom = 0.9;
+  const step = delta => wheelZoom(zoom, delta, 0, viewport.height);
+  assert.equal(step(0), zoom);
+  assert.ok(step(0.25) < zoom && step(-0.25) > zoom);
+  assert.ok(step(0.25) > step(1));
+  assert.ok(step(-0.25) < step(-1));
+  assert.ok(Math.abs(wheelZoom(step(30), 70, 0, viewport.height) - step(100)) < 1e-9);
+  assert.ok(Math.abs(wheelZoom(step(100), -100, 0, viewport.height) - zoom) < 1e-9);
+});
+
+test('wheel zoom normalizes lines and pages and limits large single events', () => {
+  assert.equal(wheelZoom(1, -3, 1, viewport.height), wheelZoom(1, -48, 0, viewport.height));
+  assert.equal(wheelZoom(1, 0.1, 2, viewport.height), wheelZoom(1, 56, 0, viewport.height));
+  for (const delta of [100, 10_000, -100, -10_000]) {
+    assert.ok(Math.abs(wheelZoom(1, delta, 0, viewport.height) - 1) < 0.2);
+  }
+});
+
+test('wheel zoom respects the existing zoom limits', () => {
+  assert.equal(wheelZoom(0.61, 100, 0, viewport.height), 0.6);
+  assert.equal(wheelZoom(1.59, -100, 0, viewport.height), 1.6);
 });
 
 test('glide moves in the release direction and decays independent of frame rate', () => {
