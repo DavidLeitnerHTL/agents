@@ -1,10 +1,12 @@
 import { COLORS, esc, glyph } from './render.js';
 import { compactTokens, dailySeries, exactTokens, rankUsage, splitUsage } from './usage.js';
+import { loadingLines } from './motion.js';
 
 const DATE = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 const AXIS_DATE = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
 const dayLabel = (day, format = DATE) => format.format(new Date(`${day}T00:00:00Z`));
-const amount = (number, estimate = false) => `<span class="num" title="${exactTokens(number)} tokens${estimate ? ' (estimate)' : ''}">${compactTokens(number)}</span>`;
+const amount = (number, estimate = false, key) => `<span class="num" title="${exactTokens(number)} tokens${estimate ? ' (estimate)' : ''}"${key
+  ? ` data-metric="${key}" data-value="${number}" data-format="tokens"` : ''}>${compactTokens(number)}</span>`;
 const estimates = { cosTool: 'Estimated tool-session usage', cosVisible: 'Visible text estimate' };
 const sum = rows => rows.reduce((total, row) => total + row.total, 0);
 const KIND_CLASS = {
@@ -31,7 +33,7 @@ function provider(kind, data) {
   const bars = split.map(([label, count]) => `<i class="${KIND_CLASS[label]}" style="flex-grow:${count}" title="${label} · ${exactTokens(count)} tokens"></i>`).join('');
   return `<article class="usage-provider" style="--provider:${COLORS[kind]}">
     <div class="usage-provider-head"><h3>${glyph[kind](COLORS[kind])}${name}${estimated ? '<small>estimate</small>' : ''}</h3>
-      <strong>${amount(total, estimated)}</strong></div>
+      <strong>${amount(total, estimated, `provider:${kind}`)}</strong></div>
     <div class="usage-stack" aria-hidden="true">${bars}</div><div class="usage-kinds">${details}</div>
     ${accounts.size ? `<div class="usage-accounts">${[...accounts].sort().map(([account, rows]) =>
       `<span>${estimated ? 'Profile' : 'Slot'} ${esc(account)} ${amount(sum(rows), estimated)}${estimated ? ' <small>estimate</small>' : ''}</span>`).join('')}</div>` : ''}
@@ -57,9 +59,9 @@ function chart(data) {
     <h2 id="usage-daily">Daily tokens</h2>
     <div class="usage-chart-scroll" tabindex="0" aria-label="Daily usage bars, scroll for earlier days">
       <div class="usage-chart-inner" style="--days:${days.length}">
-        <div class="usage-chart-label"><span>Recorded <i class="claude"></i> Claude <i class="codex"></i> Codex</span>${amount(total)}</div>
+        <div class="usage-chart-label"><span>Recorded <i class="claude"></i> Claude <i class="codex"></i> Codex</span>${amount(total, false, 'chart:recorded')}</div>
         <div class="usage-plot" role="img" aria-label="Daily recorded tokens, peak ${exactTokens(Math.max(0, ...records))}">${recorded}</div>
-        <div class="usage-chart-label"><span><i class="cos"></i> CoS estimate</span>${amount(estimate, true)}</div>
+        <div class="usage-chart-label"><span><i class="cos"></i> CoS estimate</span>${amount(estimate, true, 'chart:estimate')}</div>
         <div class="usage-plot estimate" role="img" aria-label="Daily CoS token estimate, peak ${exactTokens(Math.max(0, ...estimatesByDay))}">${estimated}</div>
         <div class="usage-axis"><time>${dayLabel(data.from, AXIS_DATE)}</time>
           ${days.length > 4 ? `<time>${dayLabel(mid, AXIS_DATE)}</time>` : ''}
@@ -97,11 +99,12 @@ function coverage(data) {
 }
 
 export function usageHtml(data) {
-  if (!data?.lastScan) return '';
+  if (!data?.lastScan) return data?.error ? '' : `<div class="usage-hero">${loadingLines(2)}</div>
+    <div class="usage-overview" aria-hidden="true">${loadingLines(4)}${loadingLines(3)}</div>`;
   return `<section class="usage-hero" aria-label="All-time usage">
-      <div><strong>${amount(data.recordedAllTime)}</strong>
+      <div><strong>${amount(data.recordedAllTime, false, 'all:recorded')}</strong>
         <p>${data.recordedSince ? `All time, since ${dayLabel(data.recordedSince)}` : 'No recorded usage yet'}</p></div>
-      <div class="usage-estimate"><h2>CoS estimate</h2><strong>${amount(data.estimateAllTime, true)}</strong><p>All time</p></div>
+      <div class="usage-estimate"><h2>CoS estimate</h2><strong>${amount(data.estimateAllTime, true, 'all:estimate')}</strong><p>All time</p></div>
     </section>
     <div class="usage-overview"><div class="usage-providers"><h2>By provider</h2>
       ${['claude', 'codex', 'cos'].map(kind => provider(kind, data)).join('')}</div>${chart(data)}</div>

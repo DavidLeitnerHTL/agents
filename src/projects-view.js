@@ -1,4 +1,5 @@
 import { COLORS, esc } from './render.js';
+import { enterView, loadingLines, replaceContent } from './motion.js';
 
 const providerName = { claude: 'Claude', codex: 'Codex', cos: 'CoS' };
 const date = new Intl.DateTimeFormat('en', { dateStyle: 'medium' });
@@ -37,7 +38,7 @@ export function projectRows(rows) {
     const meta = [status, displayDate(text.at)].filter(Boolean).join(' · ');
     const pin = action(row.pinned ? 'Unpin' : 'Pin', `data-pin="${esc(kind)}" ${attrs}
       aria-pressed="${Boolean(row.pinned)}" aria-label="Pin ${esc(title)}"`);
-    return `<li class="project-row">
+    return `<li class="project-row" data-motion-row="${esc(row.id)}">
       <div class="project-row-text">
         <strong title="${esc(title)}">${esc(title)}</strong>
         <div class="project-meta">${provider(text)}${esc(meta)}</div>
@@ -48,13 +49,13 @@ export function projectRows(rows) {
 }
 
 export function searchRows(hits) {
-  return hits.map(({ session, snippet, id, messageKey, role, at }) => `<li class="project-row project-hit">
+  return hits.map(({ session, snippet, id, messageKey, role, at }) => `<li class="project-row project-hit" data-motion-row="${esc(id)}">
     <div class="project-row-text">
       <strong title="${esc(titleOf(session))}">${esc(titleOf(session))}</strong>
       <div class="project-meta">${provider(session)}<span title="${esc(session.folder)}">${esc([
         basename(session.folder), role === 'assistant' ? 'Answer' : 'Prompt', displayDate(at || session.at),
       ].filter(Boolean).join(' · '))}</span></div>
-      <p>${esc(snippet)}</p>
+      <p title="${esc(snippet)}">${esc(snippet)}</p>
     </div>
     <div class="project-actions">${sessionAction(session, id, messageKey)}</div>
   </li>`).join('');
@@ -100,12 +101,13 @@ export function connectProjects(invoke, { live, review }) {
       || (status?.building || !status?.ready ? 'Indexing local history…' : '');
     const activeNote = searching ? searchNote : note;
     if (activeNote.textContent !== text) activeNote.textContent = text;
+    if (status?.error && !status.ready) $('project-loading').hidden = true;
   }
 
   function replaceRows(list, html) {
     if (rendered.get(list) === html) return;
     const focused = list.contains(document.activeElement) ? document.activeElement.dataset : null;
-    list.innerHTML = html;
+    replaceContent(list, html);
     rendered.set(list, html);
     for (const button of list.querySelectorAll('button')) {
       button.disabled = pending.has(button.dataset.id);
@@ -148,9 +150,13 @@ export function connectProjects(invoke, { live, review }) {
         if (kind === 'pinned') $(id).parentElement.hidden = rows.length === 0;
         else $(`${id}-empty`).hidden = rows.length !== 0 || (kind === 'recent' && status.building);
       }
+      $('project-loading').hidden = true;
       showStatus();
     } catch (error) {
-      if (ticket === deskRequest && requestedFolder === folder && visible && !searching && !reading) note.textContent = String(error);
+      if (ticket === deskRequest && requestedFolder === folder && visible && !searching && !reading) {
+        note.textContent = String(error);
+        $('project-loading').hidden = true;
+      }
     }
   });
 
@@ -167,6 +173,7 @@ export function connectProjects(invoke, { live, review }) {
       else $(`${id}-empty`).hidden = true;
     }
     note.textContent = 'Loading project…';
+    $('project-loading').hidden = false;
     loadDesk();
   }
 
@@ -263,7 +270,7 @@ export function connectProjects(invoke, { live, review }) {
     $('project-reader-title').textContent = title;
     $('project-reader-status').textContent = 'Reading…';
     const body = $('project-reader-body');
-    body.replaceChildren();
+    body.innerHTML = loadingLines(5);
     $('project-back').focus({ preventScroll: true });
     try {
       const result = await invoke(handoff ? 'project_handoff' : 'project_passages',
@@ -282,7 +289,10 @@ export function connectProjects(invoke, { live, review }) {
       const match = handoff ? -1 : result.findIndex(row => row.id === Number(message));
       if (match >= 0) body.children[match]?.scrollIntoView({ block: 'center' });
     } catch (error) {
-      if (ticket === readRequest) $('project-reader-status').textContent = String(error);
+      if (ticket === readRequest) {
+        $('project-reader-status').textContent = String(error);
+        body.replaceChildren();
+      }
     }
   }
 
@@ -326,7 +336,11 @@ export function connectProjects(invoke, { live, review }) {
 
   $('project-tabs').addEventListener('click', event => {
     const button = event.target.closest('[data-project-tab]');
-    if (button) tab(button.dataset.projectTab === 'search', true);
+    if (!button) return;
+    const search = button.dataset.projectTab === 'search';
+    const animate = search !== searching || reading;
+    tab(search, true);
+    if (animate) enterView($(search ? 'project-search' : 'project-desk'), event.detail > 0);
   });
   input.addEventListener('input', event => { if (!event.isComposing) queueSearch(); });
   input.addEventListener('compositionend', () => queueSearch());
@@ -372,11 +386,15 @@ export function connectProjects(invoke, { live, review }) {
       }
       showStatus();
       if (!status && invoke) {
+        $('project-loading').hidden = false;
         try {
           const current = await invoke('project_status');
           if (!status) status = current;
         } catch (error) {
-          if (visible) note.textContent = String(error);
+          if (visible) {
+            note.textContent = String(error);
+            $('project-loading').hidden = true;
+          }
           return;
         }
       }

@@ -1,4 +1,5 @@
 import { DEFAULT_PAN, clampPan, glideStep, homePan, sanitizePan, zoomAt } from './pan.js';
+import { motionTiming, tweenValue } from './motion.js';
 
 const STORAGE_KEY = 'agents.pan.v2.live';
 const INTERACTIVE = 'button, .node, .inspector';
@@ -42,6 +43,7 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
   let pan = DEFAULT_PAN, home = DEFAULT_PAN;
   let windowSize = sizeOf(viewport), bounds = null;
   let frame = null;
+  let dragFrame = null;
   let refreshFrame = null;
   let saveTimer;
   let drag;
@@ -111,29 +113,29 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
     frame = requestAnimationFrame(step);
   }
 
-  function reset() {
+  function reset(animate) {
     stopMotion();
     if (document.activeElement === recenter) viewport.focus({ preventScroll: true });
     manual = null;
     save();
     const from = pan;
     refresh();
-    if (reduceMotion() || (from.x === home.x && from.y === home.y && from.zoom === home.zoom)) {
+    if (!animate || reduceMotion() || (from.x === home.x && from.y === home.y && from.zoom === home.zoom)) {
       apply(home);
       return;
     }
     apply(from);
     const start = performance.now();
+    const { duration } = motionTiming('--motion-view');
     function step(now) {
-      const progress = Math.max(0, now - start) / 180;
+      const progress = (now - start) / duration;
       if (progress >= 1 || reduceMotion()) {
         apply(home);
         frame = null;
         return;
       }
-      const remaining = (1 - progress) ** 3;
-      apply({ x: home.x + (from.x - home.x) * remaining, y: home.y + (from.y - home.y) * remaining,
-        zoom: home.zoom + (from.zoom - home.zoom) * remaining });
+      apply({ x: tweenValue(from.x, home.x, progress), y: tweenValue(from.y, home.y, progress),
+        zoom: tweenValue(from.zoom, home.zoom, progress) });
       frame = requestAnimationFrame(step);
     }
     frame = requestAnimationFrame(step);
@@ -144,8 +146,15 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
     moved = false;
     if (!bounds || !isEmpty(e.target)) return;
     stopMotion();
-    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, time: e.timeStamp };
+    drag = { id: e.pointerId, x: e.clientX, y: e.clientY, time: e.timeStamp, dx: 0, dy: 0 };
   });
+
+  function flushDrag() {
+    dragFrame = null;
+    move(drag.dx, drag.dy);
+    drag.dx = 0;
+    drag.dy = 0;
+  }
 
   addEventListener('pointermove', e => {
     if (drag?.id !== e.pointerId) return;
@@ -159,12 +168,19 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
     }
     if (!dx && !dy) return;
     const elapsed = Math.max(8, e.timeStamp - drag.time);
-    drag = { id: drag.id, x: e.clientX, y: e.clientY, time: e.timeStamp, vx: dx / elapsed, vy: dy / elapsed };
-    move(dx, dy);
+    Object.assign(drag, {
+      x: e.clientX, y: e.clientY, time: e.timeStamp, vx: dx / elapsed, vy: dy / elapsed,
+      dx: drag.dx + dx, dy: drag.dy + dy,
+    });
+    if (dragFrame === null) dragFrame = requestAnimationFrame(flushDrag);
   });
 
   function finishDrag(e) {
     if (!drag || (e && drag.id !== e.pointerId)) return;
+    if (dragFrame !== null) {
+      cancelAnimationFrame(dragFrame);
+      flushDrag();
+    }
     const last = drag;
     drag = undefined;
     if (!moved) {
@@ -184,8 +200,8 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
     if (moved || !isEmpty(e.target) || !e.detail) emptyClicks = 0;
     else emptyClicks = e.detail === 1 ? 1 : emptyClicks + 1;
   }, true);
-  viewport.addEventListener('dblclick', e => { if (emptyClicks >= 2 && isEmpty(e.target)) reset(); });
-  recenter.addEventListener('click', reset);
+  viewport.addEventListener('dblclick', e => { if (emptyClicks >= 2 && isEmpty(e.target)) reset(true); });
+  recenter.addEventListener('click', e => reset(e.detail > 0));
 
   stage.addEventListener('focusin', e => {
     if (!bounds || !e.target.matches('.node:focus-visible')) return;
@@ -224,7 +240,7 @@ export function enablePan(viewport, stage, recenter, reduceMotion) {
       e.preventDefault();
       e.stopPropagation();
       finishDrag();
-      reset();
+      reset(false);
     }
   }, true);
   addEventListener('keydown', e => {

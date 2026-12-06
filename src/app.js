@@ -8,6 +8,7 @@ import { connectTasks } from './tasks-view.js';
 import { connectRuns } from './runs-view.js';
 import { connectProjects } from './projects-view.js';
 import { connectAccounts } from './accounts-view.js';
+import { enterView, loadingLines, motionAllowed, replaceContent, updateTimer } from './motion.js';
 
 const tauri = window.__TAURI__;
 const $ = id => document.getElementById(id);
@@ -26,18 +27,17 @@ const projects = connectProjects(tauri ? (command, args) => tauri.core.invoke(co
   },
 });
 const exportButtons = [...$('usage-export').querySelectorAll('[data-export]')];
-const motion = matchMedia('(prefers-reduced-motion: reduce)');
-const reduced = motion.matches;
+const viewSwitch = document.querySelector('.view-switch');
+const viewButtons = [...viewSwitch.querySelectorAll('button')];
 const preview = { static: new URLSearchParams(location.search).has('static') };
 document.body.classList.toggle('static', preview.static);
-const panView = enablePan($('viewport'), $('stage'), $('recenter'), () => motion.matches || preview.static);
+const panView = enablePan($('viewport'), $('stage'), $('recenter'), () => !motionAllowed());
 const state = {
-  snapshot: null, range: 'hour', selected: null, error: null, first: true, wasStale: null,
+  snapshot: null, range: 'hour', selected: null, error: null, wasStale: null,
   view: 'live', usageRange: '30d', usage: null,
   activity: null, activitySection: 'now', activityDay: null, activityEvents: null, activityDayError: false,
 };
-let edges = [];
-let liveFrame;
+let boardKey, graph, inspectorKey, edgeMarkup, currentHeader, edgeFrame, hovered;
 let usageRequest = 0;
 let exportingUsage = false;
 let activityRequest = 0;
@@ -60,28 +60,27 @@ function render() {
   const vm = vmNow();
   document.body.classList.toggle('is-stale', vm.stale);
   $('stale').hidden = !vm.stale;
-  $('header').innerHTML = headerHtml(vm);
+  const header = headerHtml(vm);
+  if (header !== currentHeader) replaceContent($('header'), currentHeader = header);
   $('timeline').innerHTML = timelineHtml(vm);
   state.wasStale = vm.stale;
-  if (vm.nodes) {
+  const nextBoard = JSON.stringify(vm.nodes, (key, value) => key === 'runs' ? undefined : value);
+  if (vm.nodes && nextBoard !== boardKey) {
+    boardKey = nextBoard;
+    graph = vm;
     const focused = document.activeElement?.closest('.node')?.dataset.node;
-    $('cols').innerHTML = boardHtml(vm);
-    $('cols').classList.toggle('enter', state.first && !reduced && !preview.static);
-    for (const node of $('cols').querySelectorAll('.node')) {
-      node.classList.toggle('sel', node.dataset.node === state.selected);
-      if (node.dataset.node === focused) node.focus({ preventScroll: true });
-    }
+    replaceContent($('cols'), boardHtml(vm));
+    hovered = $('cols').querySelector('.node:hover')?.dataset.node;
+    if (focused) $('cols').querySelector(`.node[data-node="${focused}"]`)?.focus({ preventScroll: true });
+    scheduleEdges();
   }
+  highlightGraph();
   renderInspector(vm);
-  requestAnimationFrame(() => drawEdges(vm));
-  if (state.first) {
-    state.first = false;
-  }
 }
 
 function renderInspector(vm = vmNow()) {
   const panel = $('inspector');
-  const open = Boolean(state.selected && vm.nodes);
+  const open = Boolean(vm.nodes?.[state.selected]);
   const focused = panel.contains(document.activeElement) ? document.activeElement.dataset : null;
   const scrollTop = panel.dataset.node === state.selected ? panel.querySelector('.scroll')?.scrollTop ?? 0 : 0;
   panel.classList.toggle('open', open);
@@ -92,8 +91,12 @@ function renderInspector(vm = vmNow()) {
       (node ?? $('viewport')).focus({ preventScroll: true });
     }
     delete panel.dataset.node;
+    inspectorKey = undefined;
     return;
   }
+  const nextKey = JSON.stringify([vm.nodes[state.selected], state.error, vm.stale]);
+  if (inspectorKey === nextKey) return;
+  inspectorKey = nextKey;
   panel.dataset.node = state.selected;
   panel.innerHTML = inspectorHtml(vm, state.selected, state.error);
   const scroll = panel.querySelector('.scroll');
@@ -112,38 +115,51 @@ function port(key, side) {
   return [node.offsetLeft + (side === 'r' ? node.offsetWidth : 0), node.offsetTop + node.offsetHeight / 2];
 }
 
-function drawEdges(vm) {
-  if (state.view !== 'live' || !vm.nodes) return;
+function drawEdges() {
+  if (state.view !== 'live' || !graph) return;
+  const { edges, nodes } = graph;
   const svg = $('edges');
-  const paths = vm.edges.map((e, i) => {
+  const paths = edges.map(e => {
     const [x1, y1] = port(e.from, 'r'), [x2, y2] = port(e.to, 'l');
     const dx = Math.max(40, (x2 - x1) * .5);
-    const color = e.live ? COLORS[vm.nodes[e.to].kind] : '#3a3f46';
-    return `<path id="e${i}" d="M${x1} ${y1} C${x1 + dx} ${y1} ${x2 - dx} ${y2} ${x2} ${y2}" fill="none" stroke="${color}"
-      stroke-opacity="${e.live ? .6 : 1}" stroke-width="1.4"${e.fallback ? ' stroke-dasharray="4 5"' : ''}/>`;
+    const color = COLORS[nodes[e.to].kind];
+    const path = `d="M${x1} ${y1} C${x1 + dx} ${y1} ${x2 - dx} ${y2} ${x2} ${y2}" fill="none"${e.fallback ? ' stroke-dasharray="4 5"' : ''}`;
+    return `<g data-from="${e.from}" data-to="${e.to}">
+      <path ${path} stroke="${e.live ? color : '#3a3f46'}" stroke-opacity="${e.live ? .6 : 1}" stroke-width="1.4"/>
+      <path class="edge-highlight" ${path} stroke="${color}" stroke-width="2"/>
+    </g>`;
   });
-  const dots = vm.edges.map((e, i) => e.live
-    ? `<circle r="7" fill="${COLORS[vm.nodes[e.to].kind]}" opacity=".14" data-e="${i}"/><circle r="3" fill="${COLORS[vm.nodes[e.to].kind]}" data-e="${i}"/>` : '');
-  svg.innerHTML = paths.join('') + dots.join('');
-  svg.classList.toggle('enter-edges', $('cols').classList.contains('enter'));
-  edges = vm.edges.map((_, i) => document.getElementById('e' + i));
-  moveDots(performance.now());
+  const markup = paths.join('');
+  if (markup === edgeMarkup) return;
+  svg.innerHTML = edgeMarkup = markup;
+  highlightGraph();
 }
 
-function moveDots(now) {
-  for (const c of document.querySelectorAll('#edges circle')) {
-    const path = edges[+c.dataset.e];
-    if (!path) continue;
-    const t = reduced ? .5 : (now / 4200 + +c.dataset.e * .37) % 1;
-    const p = path.getPointAtLength(t * path.getTotalLength());
-    c.setAttribute('cx', p.x);
-    c.setAttribute('cy', p.y);
+function scheduleEdges() {
+  if (edgeFrame !== undefined || state.view !== 'live') return;
+  edgeFrame = requestAnimationFrame(() => {
+    edgeFrame = undefined;
+    drawEdges();
+  });
+}
+
+function highlightGraph() {
+  const focused = $('cols').querySelector('.node:focus-visible')?.dataset.node;
+  const key = state.wasStale ? null : hovered ?? focused ?? state.selected;
+  const connected = new Set();
+  for (const edge of $('edges').children) {
+    const { from, to } = edge.dataset;
+    const related = key === from || key === to;
+    edge.classList.toggle('is-related', related);
+    edge.classList.toggle('is-muted', Boolean(key && !related));
+    if (related) connected.add(key === from ? to : from);
   }
-}
-
-function loop(now) {
-  moveDots(now);
-  liveFrame = requestAnimationFrame(loop);
+  for (const node of $('cols').querySelectorAll('.node')) {
+    const selected = node.dataset.node === state.selected;
+    node.classList.toggle('sel', selected);
+    node.classList.toggle('is-related', connected.has(node.dataset.node));
+    if (node.getAttribute('aria-pressed') !== String(selected)) node.setAttribute('aria-pressed', selected);
+  }
 }
 
 function tick() {
@@ -154,16 +170,17 @@ function tick() {
   for (const el of document.querySelectorAll('[data-time]')) {
     const t = timeLabel({ state: el.dataset.state, startedAt: el.dataset.start, lastToolAt: el.dataset.last || null }, now);
     if (el.textContent !== t.text) {
-      el.textContent = t.text;
+      updateTimer(el, t.text, !state.wasStale && /^\d/.test(t.text));
       el.className = `time tone-${t.tone}`;
     }
   }
 }
 
-function select(key) {
+function select(key, pointer = false) {
   state.selected = state.selected === key ? null : key;
   state.error = null;
-  for (const node of document.querySelectorAll('.node')) node.classList.toggle('sel', node.dataset.node === state.selected);
+  $('inspector').classList.toggle('animate-inspector', pointer);
+  highlightGraph();
   renderInspector();
 }
 
@@ -175,17 +192,32 @@ async function runAction(button) {
     await tauri.core.invoke('action', { kind: button.dataset.action, id: button.dataset.id });
   } catch (error) {
     state.error = String(error);
+  } finally {
+    button.disabled = state.wasStale;
   }
   renderInspector();
 }
 
-$('cols').addEventListener('click', e => { const n = e.target.closest('.node'); if (n) select(n.dataset.node); });
+$('cols').addEventListener('click', e => { const n = e.target.closest('.node'); if (n) select(n.dataset.node, e.detail > 0); });
 $('cols').addEventListener('keydown', e => {
   const n = e.target.closest('.node');
-  if (n && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); select(n.dataset.node); }
+  if (n && (e.key === 'Enter' || e.key === ' ')) {
+    e.preventDefault();
+    if (!e.repeat) select(n.dataset.node);
+  }
 });
+for (const type of ['pointerover', 'pointerout']) $('cols').addEventListener(type, event => {
+  if (event.pointerType === 'touch') return;
+  const target = type === 'pointerover' ? event.target : event.relatedTarget;
+  const key = target?.closest?.('.node')?.dataset.node;
+  if (key === hovered) return;
+  hovered = key;
+  highlightGraph();
+});
+$('cols').addEventListener('focusin', highlightGraph);
+$('cols').addEventListener('focusout', () => queueMicrotask(highlightGraph));
 $('inspector').addEventListener('click', e => {
-  if (e.target.closest('[data-close]')) return select(state.selected);
+  if (e.target.closest('[data-close]')) return select(state.selected, e.detail > 0);
   const followUp = e.target.closest('[data-follow-up]');
   if (followUp) return setView('tasks', followUp.dataset.followUp);
   const b = e.target.closest('[data-action]');
@@ -197,7 +229,7 @@ for (const b of $('live-range').querySelectorAll('button')) b.addEventListener('
   for (const x of $('live-range').querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
   render();
 });
-addEventListener('resize', () => drawEdges(vmNow()));
+new ResizeObserver(scheduleEdges).observe($('cols'));
 
 function showUsageStatus(text, error = '') {
   const status = $('usage-status');
@@ -245,7 +277,7 @@ async function loadUsage() {
     const chartScroll = oldChart?.scrollLeft ?? 0;
     const focused = document.activeElement;
     const focusedDetail = focused?.closest('details')?.dataset.usageDetail;
-    $('usage-content').innerHTML = usageHtml(data);
+    replaceContent($('usage-content'), usageHtml(data));
     for (const el of panel.querySelectorAll('details')) {
       el.open = expanded.has(el.dataset.usageDetail);
       if (el.dataset.usageDetail === focusedDetail) el.querySelector('summary').focus({ preventScroll: true });
@@ -257,7 +289,10 @@ async function loadUsage() {
       if (oldChart && focused === oldChart) chart.focus({ preventScroll: true });
     }
   } catch (error) {
-    if (request === usageRequest && state.view === 'tokens') showUsageStatus('Usage is unavailable', String(error));
+    if (request === usageRequest && state.view === 'tokens') {
+      showUsageStatus('Usage is unavailable', String(error));
+      if (!state.usage?.lastScan) $('usage-content').replaceChildren();
+    }
   }
 }
 
@@ -284,7 +319,7 @@ function renderActivity() {
   if ($('history-picker').hidden !== pickerHidden) $('history-picker').hidden = pickerHidden;
   let html;
   if (!state.activity) {
-    html = '<p class="activity-empty">Checking activity…</p>';
+    html = `<p class="activity-empty" role="status">Checking activity…</p>${loadingLines()}`;
   } else if (history) {
     const picker = $('history-day');
     const key = days.join(',');
@@ -305,7 +340,7 @@ function renderActivity() {
   const focusKey = focused?.dataset.dismiss !== undefined ? 'dismiss' : 'need';
   const focusId = focused?.dataset[focusKey];
   const focusIndex = focusId ? [...list.querySelectorAll(`[data-${focusKey}]`)].indexOf(focused) : -1;
-  list.innerHTML = activityMarkup = html;
+  replaceContent(list, activityMarkup = html);
   if (!history && state.activity && focusId) {
     const buttons = [...list.querySelectorAll(`[data-${focusKey}]`)];
     const target = buttons.find(b => b.dataset[focusKey] === focusId);
@@ -397,8 +432,19 @@ function dismissNeed(id) {
   renderActivity();
 }
 
-function setView(view, workerId) {
+function placeIndicator(pointer = false) {
+  const active = viewButtons.find(button => button.getAttribute('aria-pressed') === 'true');
+  if (!active) return;
+  viewSwitch.classList.toggle('glide-indicator', pointer);
+  viewSwitch.style.setProperty('--indicator-x', `${active.offsetLeft + active.offsetWidth / 2}px`);
+}
+
+new ResizeObserver(() => placeIndicator()).observe(viewSwitch);
+
+function setView(view, workerId, pointer = false) {
+  const previous = state.view;
   state.view = ['tokens', 'activity', 'tasks', 'runs', 'projects', 'accounts'].includes(view) ? view : 'live';
+  const switching = previous !== state.view;
   const tokens = state.view === 'tokens';
   const activity = state.view === 'activity';
   const tasks = state.view === 'tasks';
@@ -406,9 +452,13 @@ function setView(view, workerId) {
   const projectDesk = state.view === 'projects';
   const accounts = state.view === 'accounts';
   const live = state.view === 'live';
-  if (!live) panView.setActive(false);
+  if (!live) {
+    hovered = undefined;
+    panView.setActive(false);
+  }
   try { localStorage.setItem('agents.view', state.view); } catch {}
-  for (const b of document.querySelectorAll('[data-view]')) b.setAttribute('aria-pressed', String(b.dataset.view === state.view));
+  for (const b of viewButtons) b.setAttribute('aria-pressed', String(b.dataset.view === state.view));
+  if (switching || !viewSwitch.style.getPropertyValue('--indicator-x')) placeIndicator(pointer && switching);
   for (const id of ['header', 'live']) $(id).hidden = !live;
   for (const id of ['usage-status', 'usage-range', 'usage-export', 'tokens']) $(id).hidden = !tokens;
   if (!tokens) $('usage-export').open = false;
@@ -421,9 +471,11 @@ function setView(view, workerId) {
   runs.show(reviewingRuns);
   projects.show(projectDesk);
   showAccounts(accounts);
-  cancelAnimationFrame(liveFrame);
   if (tokens) {
-    if (!state.usage) showUsageStatus(progressText(null, true));
+    if (!state.usage && tauri) {
+      showUsageStatus(progressText(null, true));
+      $('usage-content').innerHTML = usageHtml(null);
+    }
     loadUsage();
   } else if (activity) {
     renderActivity();
@@ -431,16 +483,21 @@ function setView(view, workerId) {
   } else if (live) {
     render();
     panView.setActive(true);
-    if (!reduced && !preview.static) liveFrame = requestAnimationFrame(loop);
+  }
+  if (switching) {
+    enterView($(previous), false);
+    enterView($(state.view), pointer);
   }
 }
 
-for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => setView(b.dataset.view));
-for (const b of $('activity-tabs').querySelectorAll('button')) b.addEventListener('click', () => {
+for (const b of viewButtons) b.addEventListener('click', event => setView(b.dataset.view, undefined, event.detail > 0));
+for (const b of $('activity-tabs').querySelectorAll('button')) b.addEventListener('click', event => {
+  const switching = state.activitySection !== b.dataset.activity;
   state.activitySection = b.dataset.activity;
   $('activity').scrollTop = 0;
   renderActivity();
   loadHistory();
+  if (switching) enterView($('activity-list'), event.detail > 0);
 });
 $('activity-list').addEventListener('click', event => {
   const dismiss = event.target.closest('[data-dismiss]');

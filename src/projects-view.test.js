@@ -63,6 +63,7 @@ test('switching project folders removes the previous folder’s actionable rows 
     addEventListener(name, fn) { this.listeners[name] = fn; },
     replaceChildren() { this.innerHTML = ''; },
     querySelectorAll() { return []; }, contains() { return false; },
+    getClientRects() { return []; },
     setAttribute() {}, removeAttribute() {},
   });
   const previous = globalThis.document;

@@ -15,6 +15,7 @@
       "../src/activity-view.js",
       "../src/activity.js",
       "../src/model.js",
+      "../src/motion.js",
       "../src/pan-view.js",
       "../src/pan.js",
       "../src/render.js",

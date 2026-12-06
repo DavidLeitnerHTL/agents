@@ -1,5 +1,6 @@
 import { clock } from './model.js';
 import { esc } from './render.js';
+import { loadingLines } from './motion.js';
 
 const dayFormat = new Intl.DateTimeFormat('en-US', {
   weekday: 'short', month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
@@ -20,7 +21,7 @@ export function needsHtml(rows, opened = new Set(), errors = new Map(), pending 
   return rows.length ? `<ul class="activity-list">${rows.map(row => {
     const show = opened.has(row.id);
     const action = actions[row.action] ?? actions.details;
-    return `<li class="activity-row row">
+    return `<li class="activity-row row" data-motion-row="need:${esc(row.id)}">
       <div class="activity-main">
         <h2>${esc(row.title)}</h2>
         <p>${meta(row, 'No project')}</p>
@@ -50,8 +51,8 @@ export function historyDaysHtml(days) {
 
 export function historyHtml(rows, error = false) {
   if (error) return '<p class="activity-empty" role="status">This day could not be loaded.</p>';
-  return rows === null ? '<p class="activity-empty">Loading history…</p>'
-    : rows.length ? `<ul class="activity-list activity-log">${rows.map(row => `<li class="activity-row row">
+  return rows === null ? `<p class="activity-empty" role="status">Loading history…</p>${loadingLines()}`
+    : rows.length ? `<ul class="activity-list activity-log">${rows.map(row => `<li class="activity-row row" data-motion-row="event:${esc(row.id)}">
       <div class="activity-main"><h2>${esc(row.title)}</h2><p>${meta(row)}</p></div>
       <p class="activity-event ${row.kind === 'failed' ? 'tone-alert' : row.kind === 'waiting' ? 'tone-wait' : ''}">
         ${esc(eventLabels[row.kind] ?? row.kind)}

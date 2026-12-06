@@ -1,5 +1,6 @@
 import { historyDaysHtml } from './activity-view.js';
 import { esc } from './render.js';
+import { enterView, loadingLines, replaceContent } from './motion.js';
 
 const providerName = provider => ({ chat: 'CoS', codex: 'Codex', claude: 'Claude', agy: 'Antigravity' })[provider] ?? provider;
 const route = (provider, account) => [providerName(provider), account && (
@@ -25,7 +26,7 @@ export function receiptHtml(row) {
     row.switchedFrom.length && `Switched from ${row.switchedFrom.map(slot => `Slot ${slot}`).join(', ')}`,
     row.fallbackFrom && `Fallback from ${providerName(row.fallbackFrom)}`,
   ].filter(Boolean).map(esc).join(' · ');
-  return `<li class="run-receipt row">
+  return `<li class="run-receipt row" data-motion-row="${esc(row.id)}">
     <div class="run-receipt-main">
       <h2>${esc(row.title)}</h2>
       ${folder ? `<p class="run-folder" title="${esc(folder)}">${esc(folder)}</p>` : ''}
@@ -91,11 +92,19 @@ export function connectRuns(invoke) {
   const range = $('routing-range');
   let visible = false, routing = false, request = 0;
   let selected, reviewData, rows = [], hasMore = false, limit = 50, listScroll = 0;
+  const receipts = $('run-receipts'), routingResults = $('routing-results');
+  const rendered = new WeakMap();
+
+  function paint(container, html) {
+    if (rendered.get(container) === html) return;
+    replaceContent(container, html);
+    rendered.set(container, html);
+  }
 
   function renderRows() {
-    $('run-receipts').innerHTML = rows.length
+    paint(receipts, rows.length
       ? `<ul class="run-receipts">${rows.map(receiptHtml).join('')}</ul>`
-      : '<p class="activity-empty">No runs match these filters.</p>';
+      : '<p class="activity-empty">No runs match these filters.</p>');
     $('run-more').hidden = !hasMore;
   }
 
@@ -106,6 +115,11 @@ export function connectRuns(invoke) {
       return;
     }
     const ticket = ++request;
+    const destination = routing ? routingResults : receipts;
+    if (!rendered.has(destination)) {
+      $('run-status').textContent = 'Reading run history…';
+      paint(destination, `<div class="run-loading">${loadingLines(4)}</div>`);
+    }
     try {
       const data = await invoke('run_history', {
         project: project.value || null, day: routing ? null : day.value || null,
@@ -121,7 +135,7 @@ export function connectRuns(invoke) {
       day.value = data.days.includes(oldDay) ? oldDay : '';
       if (project.value !== oldProject || (!routing && day.value !== oldDay)) return load();
       $('run-status').textContent = data.status ?? '';
-      if (routing) $('routing-results').innerHTML = routingHtml(data.routing);
+      if (routing) paint(routingResults, routingHtml(data.routing));
       else {
         const active = document.activeElement;
         const focus = active === $('run-more') ? data.rows[rows.length]?.id : active?.dataset.review;
@@ -131,7 +145,13 @@ export function connectRuns(invoke) {
         if (focus) reviewButton(focus)?.focus({ preventScroll: true });
       }
     } catch (error) {
-      if (ticket === request && visible && !selected) $('run-status').textContent = String(error);
+      if (ticket === request && visible && !selected) {
+        $('run-status').textContent = String(error);
+        if (destination.querySelector('.run-loading')) {
+          destination.replaceChildren();
+          rendered.delete(destination);
+        }
+      }
     }
   }
 
@@ -166,7 +186,7 @@ export function connectRuns(invoke) {
     if (routing) selectTab(false, true, false);
     selected = row;
     reviewData = null;
-    content.replaceChildren();
+    content.innerHTML = loadingLines(4);
     listScroll = $('runs').scrollTop;
     list.hidden = true;
     review.hidden = false;
@@ -182,12 +202,18 @@ export function connectRuns(invoke) {
       content.innerHTML = reviewHtml(data);
       $('run-review-status').textContent = '';
     } catch (error) {
-      if (selected === row) $('run-review-status').textContent = String(error);
+      if (selected === row) {
+        $('run-review-status').textContent = String(error);
+        content.replaceChildren();
+      }
     }
   }
 
-  tabs.forEach(button => button.addEventListener('click', () => {
-    selectTab(button.dataset.runs === 'routing');
+  tabs.forEach(button => button.addEventListener('click', event => {
+    const next = button.dataset.runs === 'routing';
+    const animate = next !== routing || selected;
+    selectTab(next);
+    if (animate) enterView(next ? routingResults : receipts, event?.detail > 0);
   }));
   $('run-back').addEventListener('click', () => selectTab(false, false));
   list.addEventListener('click', event => {

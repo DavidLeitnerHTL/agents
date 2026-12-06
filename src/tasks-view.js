@@ -1,3 +1,6 @@
+import { enterView, replaceContent } from './motion.js';
+import { esc } from './render.js';
+
 export function taskTitle(template, folder, prompt) {
   const project = folder.split(/[\\/]/).filter(Boolean).at(-1) ?? folder;
   const task = prompt.trim().split(/\r?\n/, 1)[0].trim();
@@ -167,19 +170,15 @@ export function connectTasks(invoke) {
     const list = $(target);
     if (list.dataset.rows === key) return;
     list.dataset.rows = key;
-    list.replaceChildren(...data.map(({ title, state, detail, status }) => {
-      const row = document.createElement('li');
-      const name = document.createElement('strong');
-      name.textContent = title;
-      const meta = document.createElement('span');
-      meta.className = 'task-note';
-      meta.textContent = detail;
-      const progress = document.createElement('span');
-      progress.className = `task-note ${state}`;
-      progress.textContent = status;
-      row.append(name, meta, progress);
-      return row;
-    }));
+    const occurrences = new Map();
+    replaceContent(list, data.map(({ id, title, state, detail, status }) => {
+      const occurrence = (occurrences.get(id) ?? 0) + 1;
+      occurrences.set(id, occurrence);
+      return `<li data-motion-row="${esc(id)}:${occurrence}">
+        <strong>${esc(title)}</strong><span class="task-note">${esc(detail)}</span>
+        <span class="task-note ${esc(state)}">${esc(status)}</span>
+      </li>`;
+    }).join(''));
   }
 
   function showStatus(data) {
@@ -204,10 +203,11 @@ export function connectTasks(invoke) {
     $('send').disabled = sending || !worker.value;
     $('no-runs').hidden = data.runs.length > 0;
     rows('deliveries', data.followUps.map(row => ({
-      title: row.title, detail: row.preview, state: row.status, status: deliveryText(row.status),
+      id: JSON.stringify([row.workerId, row.preview]), title: row.title, detail: row.preview,
+      state: row.status, status: deliveryText(row.status),
     })));
     rows('runs', data.runs.map(row => ({
-      title: row.title, state: row.state,
+      id: row.id, title: row.title, state: row.state,
       detail: row.route ? [routeText(row.route), row.route.fallback ? 'Fallback from Codex' : '',
         row.route.switchedFrom ? `Switched from ${row.route.switchedFrom}` : ''].filter(Boolean).join(' · ') : '',
       status: { starting: 'Starting', running: 'Running', finished: 'Finished', failed: `Failed (exit ${row.exit})`,
@@ -237,9 +237,10 @@ export function connectTasks(invoke) {
     }
   }
 
-  $('presets-toggle').addEventListener('click', () => {
+  $('presets-toggle').addEventListener('click', event => {
     $('presets').hidden = !$('presets').hidden;
     $('presets-toggle').setAttribute('aria-expanded', String(!$('presets').hidden));
+    enterView($('presets'), !$('presets').hidden && event.detail > 0);
   });
   preset.addEventListener('change', () => {
     closeEditor();

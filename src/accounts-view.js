@@ -1,4 +1,5 @@
 import { esc } from './render.js';
+import { loadingLines, replaceContent } from './motion.js';
 
 const dateFormat = new Intl.DateTimeFormat('en-GB', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
 const dateText = value => {
@@ -24,12 +25,17 @@ const statusTone = status => status === 'Ready' ? 'ready'
   : ['At limit', 'Sign in required', 'Subscription unavailable', 'Unavailable'].includes(status) ? 'blocked'
     : ['Busy', 'Cooling down', 'Signing in'].includes(status) ? 'waiting' : 'unknown';
 
-function quotaHtml(label, window, now, stale) {
+function quotaHtml(label, window, now, stale, account) {
   const reported = Number.isFinite(window?.used) && Date.parse(window.resetsAt) > now;
   const used = reported ? Math.max(0, Math.min(100, window.used)) : 0;
   const tone = stale ? 'stale' : used >= 100 ? 'full' : used >= 90 ? 'high' : '';
+  const text = windowText(window, now);
+  const percent = Math.round(window?.used);
+  const amount = text.startsWith(`${percent}%`)
+    ? `<span class="num" data-metric="${esc(account)}:${label}" data-value="${percent}">${percent}</span>${esc(text.slice(String(percent).length))}`
+    : esc(text);
   return `<div class="account-quota">
-    <div><b>${label}</b><span>${esc(windowText(window, now))}</span></div>
+    <div><b>${label}</b><span>${amount}</span></div>
     <div class="account-meter ${reported ? tone : 'unknown'}" aria-hidden="true"><i style="width:${used}%"></i></div>
   </div>`;
 }
@@ -58,15 +64,17 @@ function card(row, preferred, now, staleDashboard) {
     <button type="button" class="btn" data-slot="${esc(row.name)}" data-account-action="replace"${managementLocked ? ' disabled' : ''}>${row.loggedIn ? 'Replace' : 'Sign in'}</button>
     <button type="button" class="btn" data-slot="${esc(row.name)}" data-account-action="remove"${managementLocked ? ' disabled' : ''}>Remove</button>`
     : isCos ? `<button type="button" class="btn" data-profile="${esc(row.name)}" data-account-action="cos">Open profile</button>` : '';
-  return `<article class="account-card">
+  const key = `${row.kind}:${row.name ?? ''}`;
+  const identity = [row.email, row.plan && row.plan[0].toUpperCase()+row.plan.slice(1)].filter(Boolean).map(esc).join(' · ');
+  return `<article class="account-card" data-motion-row="${esc(key)}">
     <div class="account-card-head">
       <h3>${esc(accountTitle(row))}</h3>
       <span class="account-state ${statusTone(row.status)}"><i></i>${esc(row.status ?? 'Unknown')}</span>
     </div>
-    ${row.email || row.plan ? `<p class="account-meta account-identity" title="${esc(row.email)}">${[row.email, row.plan && row.plan[0].toUpperCase()+row.plan.slice(1)].filter(Boolean).map(esc).join(' · ')}</p>` : ''}
+    ${identity ? `<p class="account-meta account-identity" title="${identity}">${identity}</p>` : ''}
     ${notes.length ? `<p class="account-meta">${notes.map(esc).join(' · ')}</p>` : ''}
     ${isCos ? '<p class="account-meta">Usage percentages are not reported by CoS.</p>'
-      : quotaHtml('5-hour', row.fiveHour, now, row.stale || (isCodex && !row.live)) + quotaHtml('Weekly', row.week, now, row.stale || (isCodex && !row.live))}
+      : quotaHtml('5-hour', row.fiveHour, now, row.stale || (isCodex && !row.live), key) + quotaHtml('Weekly', row.week, now, row.stale || (isCodex && !row.live), key)}
     ${until ? `<p class="account-meta">Blocked until ${esc(dateText(until))}</p>` : ''}
     ${row.hint ? `<p class="account-meta">${esc(row.hint)}</p>` : ''}
     ${row.kind === 'claude' && row.status === 'Sign in required' ? '<p class="account-meta">Run <code>claude auth login</code> to sign in.</p>' : ''}
@@ -91,9 +99,11 @@ function statusAt(row, now) {
 
 export function accountHtml(data, now = Date.now(), error = '') {
   const message = error ? `<p class="account-status tone-alert" role="status">${esc(error)}</p>` : '';
-  if (!data) return message || '<p class="activity-empty">Checking local accounts…</p>';
+  if (!data) return message || `<p class="account-status" role="status">Checking local accounts…</p>
+    <div class="account-grid" aria-hidden="true">${`<div class="account-card">${loadingLines()}</div>`.repeat(3)}</div>`;
   const stale = dashboardStale(data, now, error);
   const accounts = ['claude', 'codex', 'cos'].flatMap(kind => (data.accounts ?? []).filter(row => row.kind === kind));
+  if (!accounts.length) return message + '<p class="activity-empty">No local accounts found.</p>';
   return message + `<div class="account-grid" aria-label="Local accounts">${accounts.map(row =>
     card(stale ? { ...row, live: false, stale: true, status: 'Unknown', connection: null } :
       { ...row, status: statusAt(row, now) }, data.preferred, now, stale)).join('')}</div>`;
@@ -144,8 +154,14 @@ export function connectAccounts(invoke) {
     const now = Date.now();
     const html = accountHtml(data, now, loadError);
     if (renderedAccounts !== html) {
-      list.innerHTML = renderedAccounts = html;
+      const focused = list.contains(document.activeElement) ? document.activeElement.dataset : null;
+      replaceContent(list, renderedAccounts = html);
       for (const button of list.querySelectorAll('button')) button.dataset.locked = String(button.disabled);
+      if (focused && !loading && !busy) {
+        [...list.querySelectorAll('button:enabled')].find(({ dataset }) =>
+          dataset.accountAction === focused.accountAction && dataset.slot === focused.slot
+          && dataset.profile === focused.profile)?.focus({ preventScroll: true });
+      }
     }
     const preferredRow = data?.accounts?.find(row => row.kind === 'codex' && row.registered &&
       row.name.toUpperCase() === data.preferred?.toUpperCase());
