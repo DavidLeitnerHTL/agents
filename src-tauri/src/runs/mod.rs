@@ -123,6 +123,13 @@ impl Receipt {
         self.ended_at.with_timezone(&Local).date_naive()
     }
 
+    fn repeats(&self, previous: &Self) -> bool {
+        self.title == previous.title
+            && self.exit == previous.exit
+            && (self.exit != 3 || (self.provider == "chat") == (previous.provider == "chat"))
+            && self.day() == previous.day()
+    }
+
     fn match_key(&self) -> (String, String, String, i64) {
         (
             self.provider.clone(),
@@ -345,17 +352,43 @@ struct Routing {
     groups: Vec<RoutingGroup>,
 }
 
-fn receipt_page<'a>(rows: impl Iterator<Item = &'a Receipt>, limit: usize) -> (Vec<Receipt>, bool) {
-    let mut rows = rows.take(limit.saturating_add(1));
-    let page = rows
-        .by_ref()
-        .take(limit)
-        .map(|row| Receipt {
-            summary: None,
-            ..row.clone()
-        })
-        .collect();
-    (page, rows.next().is_some())
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) enum ReceiptOutcome {
+    Failed,
+    Completed,
+}
+
+fn receipt_page<'a>(
+    rows: impl Iterator<Item = &'a Receipt>,
+    outcome: Option<ReceiptOutcome>,
+    limit: usize,
+) -> (Vec<Vec<Receipt>>, bool) {
+    let matches_outcome = |row: &Receipt| match outcome {
+        Some(ReceiptOutcome::Failed) => row.exit != 0,
+        Some(ReceiptOutcome::Completed) => row.exit == 0,
+        None => true,
+    };
+    let list_row = |row: &Receipt| Receipt {
+        summary: None,
+        ..row.clone()
+    };
+    let mut rows = rows.peekable();
+    let mut groups = Vec::new();
+    while let Some(first) = rows.next() {
+        if !matches_outcome(first) {
+            continue;
+        }
+        if groups.len() == limit {
+            return (groups, true);
+        }
+        let mut group = vec![list_row(first)];
+        while let Some(row) = rows.next_if(|row| row.repeats(first)) {
+            group.push(list_row(row));
+        }
+        groups.push(group);
+    }
+    (groups, false)
 }
 
 fn routing<'a>(rows: impl Iterator<Item = &'a Receipt>) -> Routing {
@@ -388,7 +421,7 @@ fn routing<'a>(rows: impl Iterator<Item = &'a Receipt>) -> Routing {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RunList {
-    rows: Vec<Receipt>,
+    groups: Vec<Vec<Receipt>>,
     has_more: bool,
     days: BTreeSet<NaiveDate>,
     projects: BTreeSet<String>,
@@ -401,6 +434,7 @@ pub(crate) async fn run_history(
     day: Option<NaiveDate>,
     project: Option<String>,
     range: Option<String>,
+    outcome: Option<ReceiptOutcome>,
     limit: Option<usize>,
     store: tauri::State<'_, Arc<Store>>,
 ) -> Result<RunList, String> {
@@ -429,23 +463,24 @@ pub(crate) async fn run_history(
         } else {
             Routing::default()
         };
-        let (mut rows, has_more) = if range.is_some() {
+        let (mut groups, has_more) = if range.is_some() {
             (Vec::new(), false)
         } else {
             receipt_page(
                 selected
                     .clone()
                     .filter(|row| day.is_none_or(|day| row.day() == day)),
+                outcome,
                 limit.unwrap_or(50).max(1),
             )
         };
-        if let Some(titles) = (!rows.is_empty()).then(Titles::open).flatten() {
-            for row in &mut rows {
+        if let Some(titles) = (!groups.is_empty()).then(Titles::open).flatten() {
+            for row in groups.iter_mut().flatten() {
                 row.title_info = row.cos_title(&titles);
             }
         }
         Ok(RunList {
-            rows,
+            groups,
             has_more,
             days: selected.map(Receipt::day).collect(),
             projects: source

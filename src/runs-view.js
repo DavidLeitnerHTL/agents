@@ -8,6 +8,7 @@ const route = (provider, account) => [providerName(provider), account && (
   provider === 'chat' ? `Profile ${account}` : provider === 'codex' ? `Slot ${account}` : account
 )].filter(Boolean);
 const clock = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+const OUTCOME_KEY = 'agents.runs.outcome';
 const receiptTitle = row => resolveTitle({
   ...row, titleInfo: { workerTitle: row.title, ...row.titleInfo },
 }, 'Orchestra run');
@@ -22,28 +23,46 @@ function duration(seconds) {
   return `${total} s`;
 }
 
-export function receiptHtml(row) {
+export function receiptHtml(row, count = 1, expanded = false, groupId = row.id) {
   const title = receiptTitle(row);
-  const outcome = ({ 0: 'Completed', 124: 'Timed out', 130: 'Interrupted' })[row.exit] ?? `Failed · Exit ${row.exit}`;
   const folder = row.folder || row.project;
+  const project = folder?.split(/[\\/]/u).filter(Boolean).at(-1);
+  const outcome = ({
+    0: 'Completed',
+    124: 'Timed out',
+    130: 'Interrupted',
+    3: row.provider === 'chat' ? 'CoS unavailable' : 'No worker was free',
+  })[row.exit] ?? `Failed (exit ${row.exit})`;
   const details = [...route(row.provider, row.account), row.model].filter(Boolean).map(esc).join(' · ');
   const changes = [
     row.switchedFrom.length && `Switched from ${row.switchedFrom.map(slot => `Slot ${slot}`).join(', ')}`,
     row.fallbackFrom && `Fallback from ${providerName(row.fallbackFrom)}`,
   ].filter(Boolean).map(esc).join(' · ');
-  return `<li class="run-receipt row" data-motion-row="${esc(row.id)}">
+  return `<li class="run-receipt row" data-motion-row="${esc(row.id)}"${folder ? ` title="${esc(folder)}"` : ''}>
     <div class="run-receipt-main">
-      <h2 title="${esc(title.original)}">${esc(title.text)}</h2>
-      ${folder ? `<p class="run-folder" title="${esc(folder)}">${esc(folder)}</p>` : ''}
+      <div class="run-receipt-title">
+        <h2 title="${esc(title.original)}">${esc(title.text)}</h2>
+        ${count > 1 ? `<button class="btn run-repeat" type="button" data-repeat="${esc(groupId)}"
+          aria-expanded="${expanded}" aria-label="${count} runs of ${esc(title.text)}">×${count}</button>` : ''}
+      </div>
+      ${project ? `<p class="run-folder">${esc(project)}</p>` : ''}
       <p>${details}</p>
       ${changes ? `<p class="tone-wait">${changes}</p>` : ''}
     </div>
     <div class="run-receipt-state">
-      <span class="${row.exit === 0 ? 'run-ok' : [124, 130].includes(row.exit) ? 'tone-wait' : 'tone-alert'}">${esc(outcome)}</span>
+      <span class="${row.exit === 0 ? 'run-ok' : [124, 130].includes(row.exit) ? 'tone-wait' : 'tone-alert'}"${row.exit === 3
+        ? ` title="${row.provider === 'chat' ? 'CoS was off, not connected or at its ChatGPT limit' : 'Every Codex slot was full and no stand-in was available'}"` : ''}>${esc(outcome)}</span>
       <p><time datetime="${esc(row.endedAt)}">${esc(clock.format(new Date(row.endedAt)))}</time> · ${duration(row.durationSec)}</p>
     </div>
     <button class="btn" type="button" data-review="${esc(row.id)}" aria-label="Review ${esc(title.text)}">Review</button>
   </li>`;
+}
+
+function receiptGroupHtml(group, expanded) {
+  const [newest, ...earlier] = group;
+  const id = group.at(-1).id;
+  const open = expanded.has(id);
+  return receiptHtml(newest, group.length, open, id) + (open ? earlier.map(row => receiptHtml(row)).join('') : '');
 }
 
 export function reviewHtml({ summary, diff, diffError }, title = {}) {
@@ -94,11 +113,17 @@ export function connectRuns(invoke) {
   const content = $('run-review-content');
   const project = $('run-project');
   const day = $('run-day');
+  const outcome = $('run-outcome');
   const range = $('routing-range');
   let visible = false, routing = false, request = 0;
-  let selected, reviewData, rows = [], hasMore = false, limit = 50, listScroll = 0;
+  let selected, reviewData, groups = [], hasMore = false, limit = 50, listScroll = 0;
   const receipts = $('run-receipts'), routingResults = $('routing-results');
   const rendered = new WeakMap();
+  const expanded = new Set();
+  try {
+    const saved = localStorage.getItem(OUTCOME_KEY);
+    if (saved === 'failed' || saved === 'completed') outcome.value = saved;
+  } catch {}
 
   function paint(container, html) {
     if (rendered.get(container) === html) return;
@@ -107,9 +132,14 @@ export function connectRuns(invoke) {
   }
 
   function renderRows() {
-    paint(receipts, rows.length
-      ? `<ul class="run-receipts">${rows.map(receiptHtml).join('')}</ul>`
+    const focusedRepeat = document.activeElement?.dataset.repeat;
+    paint(receipts, groups.length
+      ? `<ul class="run-receipts">${groups.map(group => receiptGroupHtml(group, expanded)).join('')}</ul>`
       : '<p class="activity-empty">No runs match these filters.</p>');
+    if (focusedRepeat) {
+      [...receipts.querySelectorAll('[data-repeat]')].find(button => button.dataset.repeat === focusedRepeat)
+        ?.focus({ preventScroll: true });
+    }
     $('run-more').hidden = !hasMore;
   }
 
@@ -128,6 +158,7 @@ export function connectRuns(invoke) {
     try {
       const data = await invoke('run_history', {
         project: project.value || null, day: routing ? null : day.value || null,
+        outcome: routing ? null : outcome.value || null,
         range: routing ? range.value : null, limit,
       });
       if (ticket !== request || !visible || selected) return;
@@ -143,8 +174,8 @@ export function connectRuns(invoke) {
       if (routing) paint(routingResults, routingHtml(data.routing));
       else {
         const active = document.activeElement;
-        const focus = active === $('run-more') ? data.rows[rows.length]?.id : active?.dataset.review;
-        rows = data.rows;
+        const focus = active === $('run-more') ? data.groups[groups.length]?.[0].id : active?.dataset.review;
+        groups = data.groups;
         hasMore = data.hasMore;
         renderRows();
         if (focus) reviewButton(focus)?.focus({ preventScroll: true });
@@ -172,6 +203,7 @@ export function connectRuns(invoke) {
     list.hidden = false;
     $('run-heading').textContent = routing ? 'Routing review' : 'Run receipts';
     $('run-day-filter').hidden = routing;
+    $('run-outcome-filter').hidden = routing;
     $('routing-range-filter').hidden = !routing;
     $('routing-results').hidden = !routing;
     $('run-receipts').hidden = routing;
@@ -186,7 +218,7 @@ export function connectRuns(invoke) {
   }
 
   async function openReview(id, entry) {
-    const row = rows.find(row => row.id === id) ?? entry;
+    const row = groups.flat().find(row => row.id === id) ?? entry;
     if (!row) return;
     if (routing) selectTab(false, true, false);
     selected = row;
@@ -229,6 +261,13 @@ export function connectRuns(invoke) {
   list.addEventListener('click', event => {
     const button = event.target.closest('[data-review]');
     if (button) openReview(button.dataset.review);
+    const repeat = event.target.closest('[data-repeat]');
+    if (repeat) {
+      const id = repeat.dataset.repeat;
+      if (expanded.has(id)) expanded.delete(id);
+      else expanded.add(id);
+      renderRows();
+    }
   });
   content.addEventListener('toggle', event => {
     const details = event.target;
@@ -243,8 +282,12 @@ export function connectRuns(invoke) {
     limit += 50;
     load();
   });
-  for (const select of [project, day, range]) select.addEventListener('change', () => {
+  for (const select of [project, day, outcome, range]) select.addEventListener('change', () => {
+    if (select === outcome) {
+      try { localStorage.setItem(OUTCOME_KEY, outcome.value); } catch {}
+    }
     limit = 50;
+    expanded.clear();
     load();
   });
 
