@@ -20,9 +20,7 @@ function time(at, format = clock) {
 const meta = (row, fallback = '') => [row.project || fallback, row.source].filter(Boolean).map(esc).join(' · ');
 
 export function needsHtml(rows, opened = new Set(), errors = new Map(), pending = new Set()) {
-  const tools = rows.length > 1 ? `<div class="activity-tools">
-      <button type="button" class="btn activity-dismiss" data-dismiss-all>Dismiss all</button></div>` : '';
-  return rows.length ? `${tools}<ul class="activity-list">${rows.map(row => {
+  return rows.length ? `<ul class="activity-list">${rows.map(row => {
     const show = opened.has(row.id);
     const action = actions[row.action] ?? actions.details;
     const title = row.members ? { text: row.title, original: row.title } : resolveTitle(row);

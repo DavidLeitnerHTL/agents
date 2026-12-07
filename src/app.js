@@ -343,7 +343,7 @@ function renderActivity() {
   const days = state.activity?.days ?? [];
   const pickerHidden = !history || !days.length;
   if ($('history-picker').hidden !== pickerHidden) $('history-picker').hidden = pickerHidden;
-  let html;
+  let html, dismissAll = false;
   if (!state.activity) {
     html = `<p class="activity-empty" role="status">Checking activity…</p>${loadingLines()}`;
   } else if (history) {
@@ -358,8 +358,11 @@ function renderActivity() {
   } else {
     const raw = rawNeeds();
     needExpiry = nextNeedsExpiry(raw);
-    html = needsHtml(groupNeeds(raw), openedNeeds, needErrors, pendingNeeds);
+    const rows = groupNeeds(raw);
+    html = needsHtml(rows, openedNeeds, needErrors, pendingNeeds);
+    dismissAll = rows.length > 1;
   }
+  if ($('needs-dismiss-all').hidden === dismissAll) $('needs-dismiss-all').hidden = !dismissAll;
   // Connection or history updates often leave the visible rows unchanged.
   if (html === activityMarkup) return;
   const focused = document.activeElement;
@@ -601,11 +604,14 @@ for (const b of $('activity-tabs').querySelectorAll('button')) b.addEventListene
   if (switching) enterView($('activity-list'), event.detail > 0);
 });
 $('activity-list').addEventListener('click', event => {
-  if (event.target.closest('[data-dismiss-all]')) return dismissNeed(null);
   const dismiss = event.target.closest('[data-dismiss]');
   if (dismiss) return dismissNeed(dismiss.dataset.dismiss);
   const button = event.target.closest('[data-need]');
   if (button) openNeed(button.dataset.need);
+});
+$('needs-dismiss-all').addEventListener('click', () => {
+  dismissNeed(null);
+  $('sub-tabs').querySelector('[data-section="activity:now"]')?.focus({ preventScroll: true });
 });
 $('history-day').addEventListener('change', event => {
   state.activityDay = event.target.value;
