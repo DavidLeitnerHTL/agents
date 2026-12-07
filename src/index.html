@@ -11,17 +11,15 @@
       <div class="bar-leading">
         <nav class="seg view-switch" aria-label="Agents view">
           <button type="button" data-view="live" aria-pressed="true" aria-controls="live">Live</button>
-          <button type="button" data-view="projects" aria-pressed="false" aria-controls="projects">Projects</button>
-          <button type="button" data-view="tasks" aria-pressed="false" aria-controls="tasks">Tasks</button>
-          <button type="button" data-view="runs" aria-pressed="false" aria-controls="runs">Runs</button>
-          <button type="button" data-view="activity" aria-pressed="false" aria-controls="activity">Needs You</button>
-          <button type="button" data-view="tokens" aria-pressed="false" aria-controls="tokens">Tokens</button>
-          <button type="button" data-view="accounts" aria-pressed="false" aria-controls="accounts">Accounts</button>
+          <button type="button" data-view="projects" aria-pressed="false">Projects</button>
+          <button type="button" data-view="runs" aria-pressed="false">Runs<span class="num nav-count" id="needs-count" hidden></span></button>
+          <button type="button" data-view="usage" aria-pressed="false">Usage</button>
         </nav>
         <div class="states" id="header"></div>
         <p class="usage-status" id="usage-status" role="status" hidden></p>
       </div>
       <div class="bar-trailing">
+        <div class="seg" id="sub-tabs" role="group" aria-label="Section" hidden></div>
         <div class="seg" id="usage-range" role="group" aria-label="Token usage range" hidden>
           <button data-range="today" aria-pressed="false">Today</button><button data-range="7d" aria-pressed="false">7 days</button>
           <button data-range="30d" aria-pressed="true">30 days</button><button data-range="all" aria-pressed="false">All</button>

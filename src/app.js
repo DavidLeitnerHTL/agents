@@ -9,6 +9,7 @@ import { connectTasks } from './tasks-view.js';
 import { connectRuns } from './runs-view.js';
 import { connectProjects } from './projects-view.js';
 import { connectAccounts } from './accounts-view.js';
+import { entrySection, groupOf, sectionKey, subTabsHtml } from './sections.js';
 import { enterView, loadingLines, motionAllowed, replaceContent, replaceMarkup, updateTimer } from './motion.js';
 
 const tauri = window.__TAURI__;
@@ -165,7 +166,7 @@ function syncSelection(vm) {
     state.selected = null;
     state.error = null;
   }
-  for (const node of $('cols').querySelectorAll('[data-node]:not(.motion-exit)')) {
+  for (const node of $('cols').querySelectorAll('[data-node][role="button"]:not(.motion-exit)')) {
     const selected = node.dataset.node === state.selected;
     node.classList.toggle('sel', selected);
     if (node.getAttribute('aria-pressed') !== String(selected)) node.setAttribute('aria-pressed', selected);
@@ -173,7 +174,10 @@ function syncSelection(vm) {
 }
 
 function tick() {
-  if (state.view === 'activity' && state.activitySection === 'now' && Date.now() >= needExpiry) renderActivity();
+  if (Date.now() >= needExpiry) {
+    updateNeedsBadge();
+    renderActivity();
+  }
   if (state.view !== 'live') return;
   const now = Date.now();
   if ((!(now - Date.parse(state.snapshot?.updatedAt) <= 45_000)) !== state.wasStale) return render();
@@ -220,7 +224,7 @@ async function runAction(button) {
   renderInspector();
 }
 
-$('cols').addEventListener('click', e => { const n = e.target.closest('.node'); if (n) select(n.dataset.node, e.detail > 0); });
+$('cols').addEventListener('click', e => { const n = e.target.closest('.node[role="button"]'); if (n) select(n.dataset.node, e.detail > 0); });
 $('cols').addEventListener('keydown', e => {
   const n = e.target.closest('.node');
   if (n?.matches('[role="button"]') && (e.key === 'Enter' || e.key === ' ')) {
@@ -231,7 +235,7 @@ $('cols').addEventListener('keydown', e => {
 $('live-accounts').addEventListener('click', event => {
   if (!event.target.closest('[data-live-account]')) return;
   setView('accounts', undefined, event.detail > 0);
-  viewButtons.find(button => button.dataset.view === 'accounts')?.focus({ preventScroll: true });
+  viewButtons.find(button => button.dataset.view === 'usage')?.focus({ preventScroll: true });
 });
 $('timeline').addEventListener('click', event => {
   if (!event.target.closest('[data-timeline-fold]')) return;
@@ -418,6 +422,7 @@ async function loadActivity() {
     }
     state.activityDay = day;
   }
+  updateNeedsBadge();
   renderActivity();
   if (state.activityEvents === null || previous?.historyRevision !== data.historyRevision) loadHistory();
 }
@@ -455,6 +460,7 @@ function dismissNeed(id) {
     needErrors.delete(row.id);
   }
   try { localStorage.setItem(DISMISS_KEY, JSON.stringify([...dismissedNeeds])); } catch {}
+  updateNeedsBadge();
   renderActivity();
 }
 
@@ -482,15 +488,16 @@ function setView(view, workerId, pointer = false) {
     panView.setActive(false);
   }
   try { localStorage.setItem('agents.view', state.view); } catch {}
-  for (const b of viewButtons) b.setAttribute('aria-pressed', String(b.dataset.view === state.view));
+  for (const b of viewButtons) b.setAttribute('aria-pressed', String(b.dataset.view === groupOf(state.view)));
   if (switching || !viewSwitch.style.getPropertyValue('--indicator-x')) placeIndicator(pointer && switching);
   for (const id of ['header', 'live']) $(id).hidden = !live;
   for (const id of ['usage-status', 'usage-range', 'usage-export', 'tokens']) $(id).hidden = !tokens;
   if (!tokens) $('usage-export').open = false;
-  for (const id of ['activity-tabs', 'activity']) $(id).hidden = !activity;
+  // The old per-view switches stay hidden; #sub-tabs drives them.
+  $('activity').hidden = !activity;
   $('tasks').hidden = !tasks;
-  for (const id of ['runs-tabs', 'runs']) $(id).hidden = !reviewingRuns;
-  for (const id of ['project-tabs', 'projects']) $(id).hidden = !projectDesk;
+  $('runs').hidden = !reviewingRuns;
+  $('projects').hidden = !projectDesk;
   $('accounts').hidden = !accounts;
   showTasks(tasks, workerId);
   runs.show(reviewingRuns);
@@ -514,9 +521,77 @@ function setView(view, workerId, pointer = false) {
     enterView($(previous), false);
     enterView($(state.view), pointer);
   }
+  syncSubTabs();
 }
 
-for (const b of viewButtons) b.addEventListener('click', event => setView(b.dataset.view, undefined, event.detail > 0));
+const SECTIONS_KEY = 'agents.sections.v1';
+const lastSection = (() => {
+  try { return JSON.parse(localStorage.getItem(SECTIONS_KEY)) ?? {}; } catch { return {}; }
+})();
+const drivers = { projects: ['project-tabs', 'projectTab'], runs: ['runs-tabs', 'runs'], activity: ['activity-tabs', 'activity'] };
+
+function currentSection() {
+  if (state.view === 'activity') return sectionKey('activity', state.activitySection);
+  const driver = drivers[state.view];
+  if (!driver) return state.view;
+  const pressed = [...$(driver[0]).querySelectorAll('button')].find(b => b.getAttribute('aria-pressed') === 'true');
+  return sectionKey(state.view, pressed?.dataset[driver[1]]);
+}
+
+function syncSubTabs() {
+  const group = groupOf(state.view);
+  const bar = $('sub-tabs');
+  bar.hidden = group === 'live';
+  if (bar.hidden) return;
+  const current = currentSection();
+  const html = subTabsHtml(group, current);
+  if (bar.dataset.html !== html) {
+    const focused = bar.contains(document.activeElement) ? document.activeElement.dataset.section : null;
+    bar.innerHTML = bar.dataset.html = html;
+    if (focused) bar.querySelector(`[data-section="${focused}"]`)?.focus({ preventScroll: true });
+  }
+  if (lastSection[group] !== current) {
+    lastSection[group] = current;
+    try { localStorage.setItem(SECTIONS_KEY, JSON.stringify(lastSection)); } catch {}
+  }
+}
+
+function openSection(view, section, pointer) {
+  setView(view, undefined, pointer);
+  const driver = drivers[view];
+  if (section && driver) {
+    const button = [...$(driver[0]).querySelectorAll('button')].find(b => b.dataset[driver[1]] === section);
+    if (button && button.getAttribute('aria-pressed') !== 'true') button.click();
+  }
+  syncSubTabs();
+}
+
+function updateNeedsBadge() {
+  const raw = rawNeeds();
+  needExpiry = nextNeedsExpiry(raw);
+  const count = groupNeeds(raw).length;
+  const badge = $('needs-count');
+  badge.hidden = !count;
+  badge.textContent = count || '';
+  badge.closest('button').setAttribute('aria-label', count ? `Runs, ${count} need you` : 'Runs');
+}
+
+for (const b of viewButtons) b.addEventListener('click', event => {
+  const group = b.dataset.view;
+  if (group === 'live') return setView('live', undefined, event.detail > 0);
+  if (group === groupOf(state.view)) return;
+  const [view, section] = entrySection(group, lastSection[group], currentNeeds().length);
+  openSection(view, section, event.detail > 0);
+});
+$('sub-tabs').addEventListener('click', event => {
+  const button = event.target.closest('[data-section]');
+  if (!button) return;
+  const [view, section] = button.dataset.section.split(':');
+  openSection(view, section, event.detail > 0);
+});
+// Views also switch their own parts (a review jumps to Receipts, for example).
+new MutationObserver(syncSubTabs).observe(document.querySelector('.bar-trailing'),
+  { subtree: true, attributes: true, attributeFilter: ['aria-pressed'] });
 for (const b of $('activity-tabs').querySelectorAll('button')) b.addEventListener('click', event => {
   const switching = state.activitySection !== b.dataset.activity;
   state.activitySection = b.dataset.activity;

@@ -65,19 +65,37 @@ function supervisorNode(n) {
     <div class="findings"><b class="num" data-metric="findings" data-value="${n.findingsToday}">${n.findingsToday}</b><span>findings today</span></div>${open}</div>`;
 }
 
+function todayNode(t) {
+  const runs = t.recent.map(run => {
+    const bad = run.outcome === 'failed' || run.outcome === 'crashed';
+    const title = resolveTitle({ ...run, titleInfo: { workerTitle: run.title, ...run.titleInfo } }, 'Worker run');
+    return `<li><i style="background:${bad ? COLORS.alert : COLORS.ok}" aria-label="${bad ? 'Failed' : 'Completed'}"></i>
+      <span title="${esc(title.original)}">${esc(title.text)}</span><time class="num">${esc(clock(run.endedAt))}</time></li>`;
+  }).join('');
+  return `<div class="node today" data-node="today" aria-label="Worker runs today">
+    <div class="head"><span class="name">Today</span></div>
+    <div class="findings"><b class="num">${t.total}</b><span>${t.total === 1 ? 'run' : 'runs'}${t.failed
+      ? ` · <span class="tone-alert">${t.failed} failed</span>` : ''}</span></div>
+    <ul class="today-runs">${runs}</ul></div>`;
+}
+
 export function boardHtml(vm) {
   const n = vm.nodes;
   const groups = vm.groups.map(group => `<section class="worker-group" aria-labelledby="group-${group.kind}">
     <h2 id="group-${group.kind}">${glyph[group.kind](COLORS[group.kind], 14)}${group.name}</h2>
     <div class="worker-grid">${group.chats.map(chat => workerNode(chat, vm)).join('')}</div></section>`).join('');
-  return (n.claude ? `<div class="live-anchors">${claudeNode(n.claude, vm)}${supervisorNode(n.supervisor)}</div>` : '') +
+  const today = vm.today?.total ? todayNode(vm.today) : '';
+  return (n.claude ? `<div class="live-anchors">${claudeNode(n.claude, vm)}${supervisorNode(n.supervisor)}${today}</div>` : '') +
     (groups ? `<div class="live-groups">${groups}</div>` : '');
 }
 
 export function accountsHtml(vm) {
   return vm.accounts.map(({ key, kind, name, limit, limited, limitedUntil }) => {
     const status = limitedUntil ? `Limited until ${clock(limitedUntil)}` : limited ? 'Limited' : '';
-    const quota = limit ? `<span class="num tone-${limit.tone}" title="5-hour usage">${limit.pct}%</span>` : '';
+    const hint = limit && [`5-hour window ${limit.pct} %${limit.resetsAt ? `, resets ${limit.resetsAt}` : ''}`,
+      limit.week !== null && `week ${limit.week} %`].filter(Boolean).join(' · ');
+    const quota = limit ? `<span class="num tone-${limit.tone}" title="${esc(hint)}">${limit.pct}%</span>${limit.week === null ? ''
+      : `<span class="chip-week num tone-${limit.weekTone}" title="${esc(hint)}">W ${limit.week}%</span>`}` : '';
     return `<button type="button" class="account-chip ${kind}" data-live-account="${esc(key)}" title="Open Accounts">
       <span>${esc(name)}</span>${quota}${status ? `<span class="tone-wait">${esc(status)}</span>` : ''}</button>`;
   }).join('');

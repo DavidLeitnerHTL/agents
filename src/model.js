@@ -41,6 +41,24 @@ function limitOf(l) {
     tone: tone(l.fiveHour), weekTone: tone(l.week) };
 }
 
+// Worker runs that ended since local midnight, newest first.
+export function todayRuns(finished, nowMs) {
+  const start = new Date(nowMs);
+  start.setHours(0, 0, 0, 0);
+  const runs = finished.filter(run => ms(run.endedAt) >= start.getTime() && ms(run.endedAt) <= nowMs)
+    .sort((a, b) => ms(b.endedAt) - ms(a.endedAt));
+  const failed = runs.filter(run => run.outcome === 'failed' || run.outcome === 'crashed').length;
+  return { total: runs.length, failed, recent: runs.slice(0, 3) };
+}
+
+// Chips show the 5-hour window and, when reported, the week.
+function chipLimit(l) {
+  if (!Number.isFinite(l?.fiveHour)) return null;
+  const week = Number.isFinite(l.week) ? Math.round(l.week) : null;
+  return { pct: Math.round(l.fiveHour), tone: tone(l.fiveHour), week, weekTone: week === null ? null : tone(l.week),
+    resetsAt: l.resetsAt ? clock(l.resetsAt) : null };
+}
+
 export function viewModel(snapshot, nowMs, range = 'hour', orchestra) {
   const hasSnapshot = Boolean(snapshot);
   snapshot ??= {};
@@ -61,10 +79,11 @@ export function viewModel(snapshot, nowMs, range = 'hour', orchestra) {
   const running = (stale ? 0 : sessions.filter(s => s.state === 'run').length) + chats.length;
   const waiting = stale ? 0 : sessions.filter(s => s.state === 'wait').length;
   return { stale, header: { running, waiting }, nodes, groups,
-    accounts: (hasSnapshot || orchestra?.active?.length || Object.keys(orchestra?.accounts ?? {}).length ? accounts : [])
-      .map(account => ({ ...account, limit: Number.isFinite(account.limit?.fiveHour)
-      ? { pct: Math.round(account.limit.fiveHour), tone: tone(account.limit.fiveHour) } : null })),
-    timeline: timeline(snapshot, chats, finished, nowMs, range), nowMs };
+    accounts: [
+      ...(nodes.claude?.limit && !stale ? [{ key: 'claude', kind: 'claude', name: 'Claude', limit: limits.claude }] : []),
+      ...(hasSnapshot || orchestra?.active?.length || Object.keys(orchestra?.accounts ?? {}).length ? accounts : []),
+    ].map(account => ({ ...account, limit: chipLimit(account.limit) })),
+    today: todayRuns(finished, nowMs), timeline: timeline(snapshot, chats, finished, nowMs, range), nowMs };
 }
 
 function windowStart(nowMs, range) {

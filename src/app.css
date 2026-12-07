@@ -46,7 +46,9 @@ body::before { content: ""; position: fixed; inset: -20%; pointer-events: none; 
 .account-chip { display: inline-flex; align-items: center; gap: var(--space-1); border-radius: var(--radius-small);
   padding: 2px 6px; background: rgba(255,255,255,.05); color: var(--ink-2); font: var(--font-label) var(--text);
   white-space: nowrap; flex: none; }
+.account-chip.claude { color: #d9c39a; }
 .account-chip.codex { color: #a4bad2; }
+.account-chip .chip-week:not(.tone-alert) { color: var(--ink-2); }
 .account-chip.cos { color: #b6afd9; }
 button.account-chip { min-height: 24px; border: 1px solid var(--line); padding-inline: var(--space-2); cursor: pointer; }
 button.account-chip:hover { background: rgba(255,255,255,.09); }
@@ -71,6 +73,7 @@ button.account-chip:hover { background: rgba(255,255,255,.09); }
 .view-switch::after { content: ""; position: absolute; bottom: 0; left: 0; width: 14px; height: 2px; border-radius: 2px;
   background: var(--ok); pointer-events: none; transform: translateX(calc(var(--indicator-x, 0px) - 50%)); }
 .view-switch:not([style])::after { opacity: 0; }
+.view-switch .nav-count { margin-left: 6px; color: var(--wait); font-size: var(--font-label); }
 .view-switch.glide-indicator::after { transition: transform var(--motion-view) var(--ease-move); }
 .bar [hidden], .live-view[hidden], .page[hidden], .page [hidden] { display: none; }
 .states { display: flex; gap: var(--space-4); font-size: var(--font-label); color: var(--ink-2); }
@@ -93,6 +96,12 @@ button.account-chip:hover { background: rgba(255,255,255,.09); }
 .live-anchors { justify-items: start; }
 .live-anchors .claude { width: 100%; }
 .live-anchors .supervisor { width: min(100%, 184px); }
+.live-anchors .today { width: 100%; cursor: default; }
+.today-runs { list-style: none; padding: 0; margin-top: var(--space-2); display: grid; gap: 6px; }
+.today-runs li { display: grid; grid-template-columns: 6px minmax(0, 1fr) auto; align-items: center; gap: var(--space-2);
+  font-size: var(--font-label); color: var(--ink-2); }
+.today-runs i { width: 6px; height: 6px; border-radius: 50%; opacity: .8; }
+.today-runs span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .worker-group { min-width: 0; }
 .worker-group h2 { display: flex; align-items: center; gap: var(--space-2); margin: 0 0 var(--space-2);
   color: var(--ink-2); font: 600 var(--font-label) var(--display); }

@@ -2,7 +2,7 @@ process.env.TZ = 'Europe/Vienna';   // clock labels are local time
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { elapsed, quiet, tone, timeLabel, viewModel, shiftTimes } from './model.js';
+import { elapsed, quiet, tone, timeLabel, todayRuns, viewModel, shiftTimes } from './model.js';
 import { accountsHtml, boardHtml, inspectorHtml } from './render.js';
 
 const fixture = name => JSON.parse(fs.readFileSync(new URL(`./fixtures/${name}.json`, import.meta.url), 'utf8'));
@@ -120,4 +120,30 @@ test('action error shown', () => {
   const vm = viewModel(fixture('busy'), NOW);
   assert.match(inspectorHtml(vm, 'worker:codex-b3', 'Already finished'), /Already finished/);
   assert.doesNotMatch(inspectorHtml(vm, 'worker:codex-b3', null), /class="action-error"/);
+});
+
+test('the live strip leads with Claude and shows each week next to the 5-hour window', () => {
+  const snapshot = { updatedAt: new Date(NOW).toISOString(), limits: {
+    claude: { fiveHour: 31, week: 14, resetsAt: '2026-12-05T19:00:00Z' },
+    codexA: { fiveHour: 4, week: 92, resetsAt: '2026-12-05T20:00:00Z' },
+  } };
+  const vm = viewModel(snapshot, NOW);
+  assert.equal(vm.accounts[0].key, 'claude');
+  assert.deepEqual(vm.accounts[0].limit, { pct: 31, tone: 'normal', week: 14, weekTone: 'normal', resetsAt: '20:00' });
+  const html = accountsHtml(vm);
+  assert.match(html, /account-chip claude[\s\S]*31%[\s\S]*W 14%/);
+  assert.match(html, /chip-week num tone-alert" title="5-hour window 4 %, resets 21:00 · week 92 %">W 92%/);
+});
+
+test('today counts runs since local midnight and lists the newest three', () => {
+  const run = (id, endedAt, outcome = 'ok') => ({ id, title: `run ${id}`, endedAt, outcome });
+  const t = todayRuns([run(1, '2026-12-04T22:59:00Z'), run(2, '2026-12-04T23:01:00Z', 'failed'),
+    run(3, '2026-12-05T10:00:00Z'), run(4, '2026-12-05T12:00:00Z', 'crashed'), run(5, '2026-12-05T16:00:00Z'),
+    run(6, '2026-12-05T18:00:00Z')], NOW);
+  assert.equal(t.total, 4);
+  assert.equal(t.failed, 2);
+  assert.deepEqual(t.recent.map(r => r.id), [5, 4, 3]);
+  const html = boardHtml({ ...viewModel(fixture('quiet'), NOW), today: t });
+  assert.match(html, /data-node="today"[\s\S]*<b class="num">4<\/b><span>runs · <span class="tone-alert">2 failed/);
+  assert.doesNotMatch(html, /data-node="today"[^>]*role=/);
 });
