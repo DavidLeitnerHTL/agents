@@ -371,7 +371,7 @@ function renderActivity() {
     const buttons = [...list.querySelectorAll(`[data-${focusKey}]`)];
     const target = buttons.find(b => b.dataset[focusKey] === focusId);
     (target ?? buttons[Math.max(0, Math.min(focusIndex, buttons.length - 1))]
-      ?? $('activity-tabs').querySelector('[data-activity="now"]'))?.focus({ preventScroll: true });
+      ?? $('sub-tabs').querySelector('[data-section="activity:now"]'))?.focus({ preventScroll: true });
   }
 }
 
