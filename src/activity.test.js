@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { needOccurrence, nextNeedsExpiry, parseDismissals, visibleNeeds } from './activity.js';
+import { COS_DOWN, groupNeeds, needOccurrence, nextNeedsExpiry, parseDismissals, visibleNeeds } from './activity.js';
 
 const now = Date.parse('2026-12-06T09:00:00Z');
 const hour = 3600000;
@@ -50,4 +50,17 @@ test('a finalized receipt can correct its time and reason without undoing dismis
   assert.deepEqual(visibleNeeds([finalized], dismissed, now), []);
   const next = { ...finalized, id: 'run:two', occurrence: 'run:two' };
   assert.deepEqual(visibleNeeds([next], dismissed, now), [next]);
+});
+
+test('runs stopped only by an unavailable CoS collapse into one row where the first one was', () => {
+  const row = (id, reason, project) => ({ id, at: `2026-12-07T12:0${id}:00Z`, reason, project, title: `task ${id}` });
+  const rows = [row(9, 'Waiting for input'), row(8, COS_DOWN, 'desk'), row(7, 'Worker failed', 'lamp'),
+    row(6, COS_DOWN, 'rug'), row(5, COS_DOWN, 'desk')];
+  const grouped = groupNeeds(rows);
+  assert.deepEqual(grouped.map(r => r.id), [9, 'group:cos-unavailable', 7]);
+  assert.equal(grouped[1].title, '3 CoS runs stopped');
+  assert.equal(grouped[1].project, 'desk, rug');
+  assert.equal(grouped[1].at, rows[1].at);
+  assert.deepEqual(grouped[1].members.map(r => r.id), [8, 6, 5]);
+  assert.deepEqual(groupNeeds(rows.slice(0, 3)).map(r => r.id), [9, 8, 7]);
 });

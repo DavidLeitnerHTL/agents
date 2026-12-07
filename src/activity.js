@@ -25,3 +25,20 @@ export function nextNeedsExpiry(rows) {
   return rows.reduce((next, row) => row.active === true ? next
     : Math.min(next, Date.parse(row.at) + RECENT_MS + 1), Infinity);
 }
+
+export const COS_DOWN = 'CoS was unavailable';
+
+// Several runs that stopped only because CoS was offline are one problem, shown as one row.
+export function groupNeeds(rows) {
+  const down = rows.filter(row => row.reason === COS_DOWN);
+  if (down.length < 2) return rows;
+  const projects = [...new Set(down.map(row => row.project).filter(Boolean))];
+  const group = {
+    id: 'group:cos-unavailable', at: down[0].at, active: false, action: 'details',
+    title: `${down.length} CoS runs stopped`, titleInfo: null, source: 'CoS', reason: COS_DOWN,
+    project: projects.slice(0, 3).join(', ') + (projects.length > 3 ? ` +${projects.length - 3}` : ''),
+    members: down,
+  };
+  const first = rows.indexOf(down[0]);
+  return rows.flatMap((row, index) => index === first ? [group] : row.reason === COS_DOWN ? [] : [row]);
+}

@@ -4,7 +4,7 @@ import { accountsHtml, boardHtml, headerHtml, timelineHtml, inspectorHtml } from
 import { enablePan } from './pan-view.js';
 import { progressText, usageHtml } from './usage-view.js';
 import { connectionsHtml, historyDaysHtml, historyHtml, needsHtml } from './activity-view.js';
-import { needOccurrence, nextNeedsExpiry, parseDismissals, visibleNeeds } from './activity.js';
+import { groupNeeds, needOccurrence, nextNeedsExpiry, parseDismissals, visibleNeeds } from './activity.js';
 import { connectTasks } from './tasks-view.js';
 import { connectRuns } from './runs-view.js';
 import { connectProjects } from './projects-view.js';
@@ -56,7 +56,8 @@ const dismissedNeeds = (() => {
 })();
 let needExpiry = Infinity;
 let activityMarkup;
-const currentNeeds = () => visibleNeeds(state.activity?.needs ?? [], dismissedNeeds, Date.now());
+const rawNeeds = () => visibleNeeds(state.activity?.needs ?? [], dismissedNeeds, Date.now());
+const currentNeeds = () => groupNeeds(rawNeeds());
 
 const vmNow = () => viewModel(state.snapshot, Date.now(), state.range, state.orchestra ?? undefined);
 const layoutKey = (key, value) => key === 'lastToolAt' ? undefined : value;
@@ -351,9 +352,9 @@ function renderActivity() {
     if (state.activityDay && picker.value !== state.activityDay) picker.value = state.activityDay;
     html = historyHtml(days.length ? state.activityEvents : [], state.activityDayError);
   } else {
-    const rows = currentNeeds();
-    needExpiry = nextNeedsExpiry(rows);
-    html = needsHtml(rows, openedNeeds, needErrors, pendingNeeds);
+    const raw = rawNeeds();
+    needExpiry = nextNeedsExpiry(raw);
+    html = needsHtml(groupNeeds(raw), openedNeeds, needErrors, pendingNeeds);
   }
   // Connection or history updates often leave the visible rows unchanged.
   if (html === activityMarkup) return;
@@ -444,12 +445,16 @@ async function openNeed(id) {
 }
 
 function dismissNeed(id) {
-  const row = currentNeeds().find(row => row.id === id);
-  if (!row || pendingNeeds.has(id)) return;
-  dismissedNeeds.set(id, needOccurrence(row));
+  // null dismisses every visible row; a group dismisses each of its runs.
+  const rows = currentNeeds().filter(row => (id === null || row.id === id) && !pendingNeeds.has(row.id));
+  if (!rows.length) return;
+  for (const row of rows) openedNeeds.delete(row.id);
+  for (const row of rows.flatMap(row => row.members ?? [row])) {
+    dismissedNeeds.set(row.id, needOccurrence(row));
+    openedNeeds.delete(row.id);
+    needErrors.delete(row.id);
+  }
   try { localStorage.setItem(DISMISS_KEY, JSON.stringify([...dismissedNeeds])); } catch {}
-  openedNeeds.delete(id);
-  needErrors.delete(id);
   renderActivity();
 }
 
@@ -521,6 +526,7 @@ for (const b of $('activity-tabs').querySelectorAll('button')) b.addEventListene
   if (switching) enterView($('activity-list'), event.detail > 0);
 });
 $('activity-list').addEventListener('click', event => {
+  if (event.target.closest('[data-dismiss-all]')) return dismissNeed(null);
   const dismiss = event.target.closest('[data-dismiss]');
   if (dismiss) return dismissNeed(dismiss.dataset.dismiss);
   const button = event.target.closest('[data-need]');

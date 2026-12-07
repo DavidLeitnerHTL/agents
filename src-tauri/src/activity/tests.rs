@@ -88,21 +88,20 @@ fn imports_only_complete_log_lines_and_recovers_after_replacement() {
 }
 
 #[test]
-fn successful_cos_fallback_clears_an_earlier_codex_failure() {
+fn a_later_run_of_the_same_task_replaces_earlier_failures_whichever_worker_ran_it() {
     let mut history = History::default();
     history.log(&json!({"ts": time(5), "provider": "codex", "account": "A",
         "title": "Example task", "project": "Example", "durationSec": 2, "exit": 1}));
+    history.log(&json!({"ts": time(8), "provider": "chat", "chatAccount": "A",
+        "title": "Example task", "project": "Example", "durationSec": 2, "exit": 3}));
+    let failures = history.failures(time(9));
+    assert_eq!(failures.len(), 1);
+    assert_eq!(failures[0].reason, "CoS was unavailable");
     history.log(
         &json!({"ts": time(10), "provider": "chat", "chatAccount": "B",
         "title": "Example task", "project": "Example", "durationSec": 3, "exit": 0}),
     );
-    assert_eq!(history.failures(time(11)).len(), 1);
-    history.log(
-        &json!({"ts": time(15), "provider": "chat", "chatAccount": "B",
-        "title": "Example task", "project": "Example", "durationSec": 4, "exit": 0,
-        "fallbackFrom": "codex"}),
-    );
-    assert!(history.failures(time(16)).is_empty());
+    assert!(history.failures(time(11)).is_empty());
 }
 
 #[test]

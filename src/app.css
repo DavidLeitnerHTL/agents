@@ -250,6 +250,7 @@ button, summary { transition: transform var(--motion-press) var(--ease-out); }
 .activity-actions { display: flex; align-items: center; justify-content: flex-end; gap: var(--space-1); }
 .btn.activity-dismiss { background: transparent; color: var(--ink-2); padding-inline: var(--space-2); }
 .btn.activity-dismiss:hover:not(:disabled) { color: var(--ink); background: rgba(255,255,255,.07); }
+.activity-tools { display: flex; justify-content: flex-end; margin-bottom: var(--space-2); }
 .activity-empty { border-top: 1px solid var(--line); padding: var(--space-6) 0; color: var(--ink-2); }
 .activity-note { margin-bottom: var(--space-3); }
 .activity-day { display: inline-flex; gap: var(--space-2); align-items: center; margin-bottom: var(--space-3); }

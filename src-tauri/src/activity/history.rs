@@ -403,17 +403,12 @@ impl History {
                 .flat_map(|(_, events)| events)
                 .filter(|event| event.at >= cutoff && event.at <= now)
         };
-        let fallbacks: HashSet<_> = recent()
-            .filter(|event| event.kind == Kind::Fallback)
-            .map(|event| &event.id)
-            .collect();
+        // Only the newest run of a task counts, whichever worker ran it: a later success
+        // (including a CoS fallback) or a later failure replaces older failures.
         recent()
             .filter_map(|event| {
                 let receipt = event.receipt.as_ref()?;
-                if event.kind == Kind::Finished && fallbacks.contains(&event.id) {
-                    seen.insert(("codex", &event.project, super::display(&event.title)));
-                }
-                if !seen.insert((receipt.worker.as_str(), &event.project, super::display(&event.title)))
+                if !seen.insert((&event.project, super::display(&event.title)))
                     || event.kind != Kind::Failed
                 {
                     return None;
@@ -421,6 +416,8 @@ impl History {
                 let reason = match receipt.exit {
                     Some(124) => "Worker timed out",
                     Some(130) => "Worker interrupted",
+                    Some(3) if receipt.worker == "chat" => "CoS was unavailable",
+                    Some(3) => "No worker was free",
                     _ => "Worker failed",
                 };
                 Some(Need {
