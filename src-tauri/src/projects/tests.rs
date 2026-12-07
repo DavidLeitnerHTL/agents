@@ -1,4 +1,4 @@
-use super::{desk, index::Index, sources, Provider};
+use super::{cos_project_hints, desk, index::Index, sources, Provider};
 use serde_json::json;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -291,7 +291,8 @@ fn cos_uses_the_recorded_orchestra_opening_when_the_worker_receipt_is_gone() {
     let folder = temp.path().join("Project. Example");
     let meta = temp.path().join("meta.json");
     let file = temp.path().join("message.json");
-    let mut index = Index::writer(&temp.path().join("index.sqlite")).unwrap();
+    let db = temp.path().join("index.sqlite");
+    let mut index = Index::writer(&db).unwrap();
     let raw = json!({"id":"aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa","title":"Status"});
     let session = sources::cos_session(&raw, &meta, "A", "", "");
     let job = sources::Job::cos(file.clone(), &session, false);
@@ -320,6 +321,10 @@ fn cos_uses_the_recorded_orchestra_opening_when_the_worker_receipt_is_gone() {
     let hit = index.search("sample").unwrap().remove(0);
     assert_eq!(hit.session.folder, folder.to_str().unwrap());
     assert_eq!(
+        cos_project_hints(&db).unwrap(),
+        vec![(session.key.clone(), folder.to_string_lossy().into_owned())]
+    );
+    assert_eq!(
         index.session(&session.key).unwrap().unwrap().folder,
         hit.session.folder
     );
@@ -328,6 +333,7 @@ fn cos_uses_the_recorded_orchestra_opening_when_the_worker_receipt_is_gone() {
     assert_eq!(desk["selected"], folder.to_str().unwrap());
     save("Check a different sample.");
     index.import(&job).unwrap();
+    assert!(cos_project_hints(&db).unwrap().is_empty());
     assert!(index
         .session(&session.key)
         .unwrap()

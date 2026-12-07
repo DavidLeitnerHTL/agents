@@ -12,6 +12,16 @@ use std::time::Duration;
 
 pub(super) type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
+pub(crate) fn cos_project_hints(path: &Path) -> Result<Vec<(String, String)>> {
+    let index = Index::reader(path)?;
+    let mut statement = index.0.prepare(
+        "SELECT session, min(folder) FROM project_hints WHERE session GLOB 'cos:*'
+         GROUP BY session HAVING count(DISTINCT folder) = 1",
+    )?;
+    let rows = statement.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))?;
+    Ok(rows.collect::<rusqlite::Result<_>>()?)
+}
+
 const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS files (
   path TEXT PRIMARY KEY, stamp TEXT NOT NULL, offset INTEGER NOT NULL,

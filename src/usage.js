@@ -1,6 +1,7 @@
 const exact = new Intl.NumberFormat('en-US', { maximumFractionDigits: 2 });
 const compact = new Intl.NumberFormat('en-US', { maximumSignificantDigits: 3 });
 const UNITS = ['', 'k', 'M', 'B', 'T', 'Q'];
+const COS_NO_PROJECT = 'CoS chats (no project)';
 
 export const exactTokens = number => exact.format(number);
 
@@ -16,13 +17,15 @@ export function compactTokens(number) {
 export function rankUsage(rows, dimension) {
   const grouped = new Map();
   for (const row of rows) {
-    const label = row[dimension] || 'Unknown';
     const estimate = Boolean(row.estimate);
+    const label = row[dimension] || (dimension === 'project' && estimate ? COS_NO_PROJECT : 'Unknown');
     const key = JSON.stringify([label, estimate]);
     if (!grouped.has(key)) grouped.set(key, { label, estimate, total: 0 });
     grouped.get(key).total += row.total;
   }
-  return [...grouped.values()].sort((a, b) => b.total - a.total || a.label.localeCompare(b.label));
+  const unassigned = row => dimension === 'project' && row.estimate && row.label === COS_NO_PROJECT;
+  return [...grouped.values()].sort((a, b) =>
+    Number(unassigned(a)) - Number(unassigned(b)) || b.total - a.total || a.label.localeCompare(b.label));
 }
 
 export function dailySeries(rows, from, to) {

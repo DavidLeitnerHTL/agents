@@ -232,10 +232,10 @@ struct Date {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Summary {
+    range: String,
     from: NaiveDate,
     to: NaiveDate,
     recorded_all_time: u64,
-    estimate_all_time: f64,
     recorded_since: Option<NaiveDate>,
     providers: Vec<Measure<NoDimension>>,
     accounts: Vec<Measure<Account>>,
@@ -338,15 +338,19 @@ fn summarize(
             .entry((
                 source,
                 Project {
-                    project: bucket.project.clone(),
+                    project: if source.estimate() && bucket.project.is_empty() {
+                        "CoS chats (no project)".into()
+                    } else {
+                        bucket.project.clone()
+                    },
                 },
             ))
             .or_default() += *tokens;
         *days.entry((source, Date { day: date })).or_default() += *tokens;
     }
-    let estimate_all_time = total.estimated_halves as f64 / 2.0;
     total.estimated_halves = 0;
     Ok(Summary {
+        range: range.into(),
         from,
         to: if range_days.is_some() {
             today
@@ -358,7 +362,6 @@ fn summarize(
                 .max(today)
         },
         recorded_all_time: total.total(),
-        estimate_all_time,
         recorded_since,
         providers: measures(providers),
         accounts: measures(accounts),

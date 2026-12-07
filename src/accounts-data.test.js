@@ -26,6 +26,18 @@ test('codex metadata excludes paths and credential material, with no fabricated 
   assert.equal(codexRow(slot, { loggedIn: true, blocked: '2026-01-01T12:00:00Z', shared: false }, now).status, 'At limit');
 });
 
+test('a saved Codex row keeps its report and reset times without probe credentials', () => {
+  const usage = { asOf: now.toISOString(), fiveHour: window(20), week: window(40), token: 'private-probe-token' };
+  const row = codexRow({ name: 'A' }, { loggedIn: true, usage, live: true }, now);
+  const snapshot = JSON.stringify({ checkedAt: now.toISOString(), accounts: [row] });
+  const [restored] = JSON.parse(snapshot).accounts;
+  assert.equal(restored.status, 'Ready');
+  assert.equal(restored.asOf, usage.asOf);
+  assert.deepEqual(restored.fiveHour, usage.fiveHour);
+  assert.deepEqual(restored.week, usage.week);
+  assert.doesNotMatch(snapshot, /private-probe-token/);
+});
+
 test('a failed live probe is unknown, while a confirmed weekly-only plan is usable', () => {
   const slot = { name: 'A', email: 'old@example.invalid' };
   assert.equal(codexRow(slot, { loggedIn: null, usage: { week: window(10) }, shared: false }, now).status, 'Unknown');

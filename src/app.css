@@ -401,6 +401,7 @@ button, summary { transition: transform var(--motion-press) var(--ease-out); }
 .usage-estimate h2, .routing-numbers h2 { color: var(--ink-2); }
 .usage-hero strong { display: block; font: 620 var(--font-total)/1.07 var(--display); letter-spacing: -.055em; }
 .usage-hero p { margin-top: var(--space-1); }
+.usage-all-time { color: var(--ink-2); font-size: var(--font-label); }
 .usage-estimate { padding-left: var(--space-6); border-left: 1px solid var(--line); }
 .usage-estimate strong { margin-top: var(--space-1); color: #b7b2dc; font-size: var(--font-title); letter-spacing: -.04em; }
 .usage-overview { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: clamp(var(--space-6), 4vw, 56px); padding-block: var(--space-6); }
