@@ -6,6 +6,7 @@ pub(crate) mod sources;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use index::cos_project_hints;
 use index::{Hit, Index, Passage};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;

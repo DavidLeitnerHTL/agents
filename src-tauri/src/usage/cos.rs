@@ -9,6 +9,7 @@ use super::ledger::{
     day, hash, project, timestamp, Bucket, Entry, Ledger, Source, Tokens, VisibleMessage,
 };
 use super::scan::{changed, children, read_snapshot};
+use super::Paths;
 
 #[derive(Clone, Default, Deserialize, Serialize)]
 pub(super) struct Meta {
@@ -29,12 +30,10 @@ impl Meta {
                 .or_else(|| selected["model"].as_str())
                 .unwrap_or_default()
                 .to_string(),
-            project: project(
-                value["cwd"]
-                    .as_str()
-                    .or_else(|| value.pointer("/origin/cwd").and_then(Value::as_str))
-                    .unwrap_or_default(),
-            ),
+            project: [string(&value["cwd"]), string(&value["origin"]["cwd"])]
+                .into_iter()
+                .find_map(folder_project)
+                .unwrap_or_default(),
             tool_calls: value["toolCalls"].as_u64().unwrap_or(0) > 0,
             multiple_chats: value["chatIds"].as_array().is_some_and(|ids| ids.len() > 1),
         }
@@ -124,6 +123,64 @@ fn string(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
+fn folder_project(folder: &str) -> Option<String> {
+    Path::new(folder)
+        .is_absolute()
+        .then(|| project(folder))
+        .filter(|name| !name.is_empty() && !name.ends_with(':'))
+}
+
+fn receipt_projects(paths: &Paths) -> HashMap<u64, String> {
+    let orchestra = std::env::var_os("ORCHESTRA_STATE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| paths.home.join(".claude/orchestra"));
+    let archive: HashMap<String, Value> = paths
+        .ledger
+        .parent()
+        .and_then(|root| read_snapshot(&root.join("runs/workers.json")).ok())
+        .unwrap_or_default();
+    let workers = crate::projects::sources::workers(&orchestra, false)
+        .into_iter()
+        .chain(crate::projects::sources::workers(&orchestra, true));
+
+    let mut projects = HashMap::new();
+    let mut add = |row: &Value, account: &str, folder: &str| {
+        let session = string(&row["sessionId"]);
+        if row["provider"] == "chat" && matches!(account, "A" | "B") && !session.is_empty() {
+            if let Some(name) = folder_project(folder) {
+                let entry = projects
+                    .entry(hash((account, session)))
+                    .or_insert_with(|| name.clone());
+                if *entry != name {
+                    entry.clear();
+                }
+            }
+        }
+    };
+    for row in workers {
+        add(&row, string(&row["chatAccount"]), string(&row["dir"]));
+    }
+    for row in archive.values() {
+        add(row, string(&row["account"]), string(&row["folder"]));
+    }
+    projects
+}
+
+pub(super) fn session_project(ledger: &Ledger, session: u64) -> Option<&str> {
+    ledger
+        .cos_meta
+        .get(&session)
+        .map(|meta| meta.project.as_str())
+        .filter(|name| !name.is_empty())
+        .or_else(|| {
+            ledger
+                .cos_receipt_projects
+                .get(&session)
+                .map(String::as_str)
+        })
+        .or_else(|| ledger.cos_prompt_projects.get(&session).map(String::as_str))
+}
+
 #[derive(Deserialize)]
 struct Cache {
     rows: Vec<CacheRow>,
@@ -142,10 +199,12 @@ struct CacheModel {
 }
 
 fn import_cache(path: &Path, account: &str, ledger: &mut Ledger) -> io::Result<()> {
-    let Some((key, stamp)) = changed(path, ledger)? else {
-        return Ok(());
+    let changed = changed(path, ledger)?;
+    let cache: Cache = match read_snapshot(path) {
+        Ok(cache) => cache,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
     };
-    let cache: Cache = read_snapshot(path)?;
     for row in cache.rows {
         let session = hash((account, row.id.as_str()));
         if !row.days.is_empty() {
@@ -157,6 +216,11 @@ fn import_cache(path: &Path, account: &str, ledger: &mut Ledger) -> io::Result<(
             .map(|meta| meta.project.clone())
             .unwrap_or_default();
         for (day, models) in row.days {
+            let key = hash((session, day));
+            // Older ledgers stored the day hash without its session. Backfill it from the live cache.
+            if changed.is_none() && ledger.cos_tool_sessions.contains_key(&key) {
+                continue;
+            }
             let mut totals = BTreeMap::<String, u64>::new();
             for model in models {
                 *totals.entry(model.model).or_default() += (model.tokens * 2.0).round() as u64;
@@ -182,11 +246,14 @@ fn import_cache(path: &Path, account: &str, ledger: &mut Ledger) -> io::Result<(
                         }
                     })
                     .collect();
-                ledger.cos_tool.insert(hash((session, day)), entries);
+                ledger.cos_tool.insert(key, entries);
+                ledger.cos_tool_sessions.insert(key, session);
             }
         }
     }
-    ledger.snapshots.insert(key, stamp);
+    if let Some((key, stamp)) = changed {
+        ledger.snapshots.insert(key, stamp);
+    }
     Ok(())
 }
 
@@ -356,10 +423,22 @@ fn import_chat(dir: &Path, session: u64, account: &str, ledger: &mut Ledger) -> 
     unreadable
 }
 
-pub(super) fn read(roaming: &Path, ledger: &mut Ledger) -> usize {
+pub(super) fn read(paths: &Paths, ledger: &mut Ledger) -> usize {
+    ledger.cos_receipt_projects.extend(receipt_projects(paths));
+    if let Some(root) = paths.ledger.parent() {
+        if let Ok(hints) = crate::projects::cos_project_hints(&root.join("projects/index.sqlite")) {
+            ledger.cos_prompt_projects = hints
+                .into_iter()
+                .filter_map(|(key, folder)| {
+                    let (account, session) = key.strip_prefix("cos:")?.split_once(':')?;
+                    Some((hash((account, session)), folder_project(&folder)?))
+                })
+                .collect();
+        }
+    }
     let mut unreadable = 0;
     for (profile, account) in [("chat-on-steroids", "A"), ("chat-on-steroids-b", "B")] {
-        let root = roaming.join(profile);
+        let root = paths.roaming.join(profile);
         let mut sessions: Vec<(PathBuf, u64)> = children(&root.join("sessions"))
             .into_iter()
             .filter(|dir| dir.file_type().is_ok_and(|ty| ty.is_dir()))

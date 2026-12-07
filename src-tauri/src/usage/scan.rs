@@ -320,7 +320,7 @@ pub(super) fn scan(paths: &Paths, mut progress: impl FnMut(Progress)) -> io::Res
     meter.progress.finishing = true;
     meter.publish();
     let unresolved_lineage = codex::resolve(&mut ledger);
-    unreadable += cos::read(&paths.roaming, &mut ledger);
+    unreadable += cos::read(paths, &mut ledger);
     let rows = ledger.rows();
     ledger.report = ScanReport {
         unreadable,

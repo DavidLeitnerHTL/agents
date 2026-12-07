@@ -118,6 +118,12 @@ pub(super) struct Ledger {
     pub recorded: HashMap<u64, Tokens>,
     pub claude: HashMap<u64, ClaudeMessage>,
     pub cos_tool: HashMap<u64, Vec<Entry>>,
+    #[serde(default)]
+    pub cos_tool_sessions: HashMap<u64, u64>,
+    #[serde(default)]
+    pub cos_receipt_projects: HashMap<u64, String>,
+    #[serde(default)]
+    pub cos_prompt_projects: HashMap<u64, String>,
     pub cos_visible: HashMap<u64, VisibleMessage>,
     pub cos_meta: HashMap<u64, cos::Meta>,
     pub cos_messages: HashMap<u64, Vec<cos::Message>>,
@@ -156,6 +162,7 @@ impl Ledger {
 
     pub fn rows(&self) -> Vec<Row> {
         let mut totals = self.recorded.clone();
+        let mut projects = HashMap::new();
         let mut add = |entry: &Entry| *totals.entry(entry.bucket).or_default() += entry.tokens;
         for message in self.claude.values() {
             if let Some((&matched, _)) =
@@ -176,21 +183,40 @@ impl Ledger {
                 add(entry);
             }
         }
-        for entry in self.cos_tool.values().flatten() {
-            add(entry);
+        let mut add_estimate = |entry: &Entry, session: Option<u64>| {
+            let mut key = entry.bucket;
+            if let Some(project) = session.and_then(|id| cos::session_project(self, id)) {
+                let bucket = &self.buckets[&key];
+                if bucket.project != project {
+                    let bucket = Bucket {
+                        project: project.into(),
+                        ..bucket.clone()
+                    };
+                    key = hash(&bucket);
+                    projects.entry(key).or_insert(bucket);
+                }
+            }
+            *totals.entry(key).or_default() += entry.tokens;
+        };
+        for (key, entries) in &self.cos_tool {
+            for entry in entries {
+                add_estimate(entry, self.cos_tool_sessions.get(key).copied());
+            }
         }
         for message in self.cos_visible.values() {
             if !self.tool_sessions.contains(&message.session)
                 && !self.tool_conversations.contains(&message.conversation)
             {
-                add(&message.entry);
+                add_estimate(&message.entry, Some(message.session));
             }
         }
         totals
             .into_iter()
             .filter(|(_, tokens)| tokens.total() > 0)
             .map(|(key, tokens)| Row {
-                bucket: self.buckets[&key].clone(),
+                bucket: projects
+                    .remove(&key)
+                    .unwrap_or_else(|| self.buckets[&key].clone()),
                 tokens,
             })
             .collect()

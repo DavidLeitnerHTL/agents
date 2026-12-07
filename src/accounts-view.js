@@ -7,6 +7,31 @@ const dateText = value => {
   return value && Number.isFinite(+date)
     ? dateFormat.format(date) : '';
 };
+const accountsCache = 'agents.accounts.dashboard.v1';
+const piCache = 'agents.accounts.pi.v1';
+
+function readCache(key) {
+  try {
+    const data = JSON.parse(localStorage.getItem(key));
+    return Number.isFinite(Date.parse(data?.checkedAt)) ? data : null;
+  } catch { return null; }
+}
+
+function saveCache(key, data) {
+  try {
+    if (data) localStorage.setItem(key, JSON.stringify(data));
+    else localStorage.removeItem(key);
+  } catch {}
+}
+
+export function updateText(checkedAt, refreshing, now = Date.now()) {
+  const checked = Date.parse(checkedAt);
+  if (!Number.isFinite(checked)) return '';
+  const minutes = Math.max(0, Math.floor((now - checked) / 60_000));
+  const age = minutes < 1 ? 'just now' : minutes < 60 ? `${minutes} min ago`
+    : minutes < 1440 ? `${Math.floor(minutes / 60)} hr ago` : dateText(checkedAt);
+  return `Updated ${age}${refreshing ? ' · refreshing…' : ''}`;
+}
 
 export function slotName(value) {
   const name = value.trim().toUpperCase();
@@ -126,8 +151,11 @@ export function connectAccounts(invoke) {
   const list = $('list'), form = $('add'), field = $('name'), status = $('status'), confirm = $('confirm');
   const refresh = $('refresh'), automatic = $('auto');
   const piDetails = $('pi-details'), piForm = $('pi-config');
-  let visible = false, data = null, loading = false, busy = false, pending = null, timer;
-  let pi = null, piLoading = false, piBusy = false, renderedAccounts, renderedPi;
+  let visible = false, loading = false, busy = false, pending = null, timer, started = false;
+  const cachedAccounts = invoke && readCache(accountsCache);
+  let data = Array.isArray(cachedAccounts?.accounts) ? cachedAccounts : null;
+  let pi = invoke ? readCache(piCache) : null;
+  let piLoading = false, piBusy = false, renderedAccounts, renderedPi;
   let loadError = '', piError = '';
   const loginDone = 'Login completed. Open the matching CoS profile to sign in there if needed.';
 
@@ -148,7 +176,7 @@ export function connectAccounts(invoke) {
     $('confirm-no').disabled = busy;
     $('pi-edit').disabled = !invoke || piLoading || piBusy;
     for (const button of piForm.querySelectorAll('button')) button.disabled = !invoke || piLoading || piBusy;
-    for (const button of piDetails.querySelectorAll('button')) button.disabled = !invoke || piLoading || piBusy;
+    for (const button of piDetails.querySelectorAll('button')) button.disabled = !invoke || piLoading || piBusy || Boolean(piError);
   }
   function paint() {
     const now = Date.now();
@@ -168,7 +196,7 @@ export function connectAccounts(invoke) {
     $('preference').textContent = data?.preferred
       ? preferredRow ? `Preferred when available: Codex ${preferredRow.name}` : 'Saved preference unavailable · automatic routing'
       : 'New tasks use automatic routing';
-    $('checked').textContent = data?.checkedAt ? `Checked ${dateText(data.checkedAt)}` : '';
+    $('checked').textContent = updateText(data?.checkedAt, loading, now);
     if (pending && !busy) {
       const row = data?.accounts?.find(row => row.kind === 'codex' && row.registered && row.name === pending.name);
       if (!row || row.active || row.changing || dashboardStale(data, now, loadError)) cancel();
@@ -176,11 +204,12 @@ export function connectAccounts(invoke) {
     controls();
   }
   async function load() {
-    if (!visible || !invoke || loading || busy) return;
+    if (!invoke || loading || busy) return;
     loading = true;
-    paint();
+    if (visible) paint();
     try {
       data = await invoke('accounts_dashboard');
+      saveCache(accountsCache, data);
       loadError = '';
     } catch (error) {
       loadError = String(error);
@@ -191,10 +220,14 @@ export function connectAccounts(invoke) {
     }
   }
   async function loadPi() {
-    if (!invoke || !visible || piLoading || piBusy) return;
+    if (!invoke || piLoading || piBusy) return;
     piLoading = true;
-    controls();
-    try { pi = await invoke('accounts_pi_status'); piError = ''; }
+    if (visible) paintPi();
+    try {
+      pi = { ...await invoke('accounts_pi_status'), checkedAt: new Date().toISOString() };
+      saveCache(piCache, pi);
+      piError = '';
+    }
     catch { piError = 'Pi status could not be checked. Refresh to try again.'; }
     finally {
       piLoading = false;
@@ -203,8 +236,11 @@ export function connectAccounts(invoke) {
     }
   }
   function paintPi() {
-    $('pi-state').textContent = piError ? 'Unavailable' : pi?.host ? (pi.reachable ? 'Connected · ' : 'Offline · ') + pi.host : pi ? 'Not configured' : 'Checking…';
-    const html = piHtml(pi, piError);
+    $('pi-state').textContent = pi?.host ? (pi.reachable ? 'Connected · ' : 'Offline · ') + pi.host
+      : pi ? 'Not configured' : piError ? 'Unavailable' : 'Checking…';
+    const checked = updateText(pi?.checkedAt, piLoading);
+    $('pi-checked').textContent = checked && piError && !piLoading ? `${checked} · refresh failed` : checked;
+    const html = pi || piError ? piHtml(pi, pi ? '' : piError) : '';
     if (renderedPi !== html) piDetails.innerHTML = renderedPi = html;
     controls();
   }
@@ -287,6 +323,9 @@ export function connectAccounts(invoke) {
     controls();
     try {
       await invoke('accounts_pi_configure', { host: $('pi-host').value });
+      pi = null;
+      piError = '';
+      saveCache(piCache, null);
       piForm.hidden = true;
       notice('SSH destination saved.', false, $('pi-notice'));
     } catch (error) { notice(String(error), true, $('pi-notice')); }
@@ -294,7 +333,7 @@ export function connectAccounts(invoke) {
   });
   piDetails.addEventListener('click', async event => {
     const provider = event.target.closest('[data-pi-provider]')?.dataset.piProvider;
-    if (!provider || !pi?.host || !invoke || piLoading || piBusy) return;
+    if (!provider || !pi?.host || !invoke || piLoading || piBusy || piError) return;
     piBusy = true;
     controls();
     try {
@@ -303,11 +342,16 @@ export function connectAccounts(invoke) {
     } catch (error) { notice(String(error), true, $('pi-notice')); }
     finally { piBusy = false; controls(); }
   });
-  const refreshAll = () => { load(); loadPi(); };
+  const refreshAll = () => { started = true; load(); loadPi(); };
   refresh.addEventListener('click', () => { notice(); refreshAll(); });
   document.addEventListener('visibilitychange', () => {
     if (visible && !document.hidden) refreshAll();
   });
+  if (invoke) {
+    const prefetch = () => { if (!started) refreshAll(); };
+    if (typeof requestIdleCallback === 'function') requestIdleCallback(prefetch, { timeout: 1500 });
+    else setTimeout(prefetch, 1000);
+  }
   return open => {
     visible = open;
     clearInterval(timer);

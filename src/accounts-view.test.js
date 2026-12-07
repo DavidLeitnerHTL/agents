@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { accountHtml, windowText, slotName, piHtml } from './accounts-view.js';
+import { accountHtml, connectAccounts, updateText, windowText, slotName, piHtml } from './accounts-view.js';
 
 test('unknown limits and elapsed resets are not displayed as confirmed free capacity', () => {
   const now = Date.parse('2026-01-01T10:00:00Z');
@@ -66,4 +66,66 @@ test('a stale dashboard cannot authorize account changes from its old rows', () 
     assert.match(html, new RegExp('data-account-action="' + action + '" disabled'));
   }
   assert.doesNotMatch(html, /data-account-action="cos" disabled/);
+});
+
+test('the update label gives the cached age while a probe is pending', () => {
+  const now = Date.parse('2026-01-01T10:00:00Z');
+  assert.equal(updateText('2026-01-01T09:57:00Z', true, now), 'Updated 3 min ago · refreshing…');
+  assert.equal(updateText('2026-01-01T10:00:00Z', false, now), 'Updated just now');
+  assert.equal(updateText(null, true, now), '');
+});
+
+test('idle prefetch and opening share probes, paint cached cards immediately, and save successful updates', async t => {
+  const root = new Map();
+  const elements = {
+    getElementById(id) {
+      if (!root.has(id)) root.set(id, {
+        addEventListener() {}, contains: () => false, getClientRects: () => [],
+        querySelectorAll: () => [], querySelector: () => ({}), classList: { toggle() {} },
+      });
+      return root.get(id);
+    },
+    addEventListener() {},
+  };
+  const checkedAt = new Date(Date.now() - 180_000).toISOString();
+  const stored = new Map([
+    ['agents.accounts.dashboard.v1', JSON.stringify({ checkedAt, accounts: [{ kind: 'codex', name: 'A' }] })],
+    ['agents.accounts.pi.v1', JSON.stringify({ checkedAt, host: 'user@pi', reachable: true, codex: 'ready' })],
+  ]);
+  let prefetch;
+  for (const [name, value] of Object.entries({
+    document: elements,
+    localStorage: { getItem: key => stored.get(key), setItem: (key, data) => stored.set(key, data) },
+    requestIdleCallback: callback => { prefetch = callback; },
+  })) {
+    const old = Object.getOwnPropertyDescriptor(globalThis, name);
+    Object.defineProperty(globalThis, name, { configurable: true, value });
+    t.after(() => old ? Object.defineProperty(globalThis, name, old) : delete globalThis[name]);
+  }
+  const calls = new Map();
+  const invoke = t.mock.fn(command => {
+    const deferred = Promise.withResolvers();
+    calls.set(command, deferred);
+    return deferred.promise;
+  });
+  const show = connectAccounts(invoke);
+  t.after(() => show(false));
+  prefetch();
+  show(true);
+  assert.equal(invoke.mock.callCount(), 2);
+  assert.match(root.get('account-list').innerHTML, /Codex A/);
+  assert.match(root.get('account-pi-details').innerHTML, /Signed in/);
+  assert.equal(root.get('account-checked').textContent, 'Updated 3 min ago · refreshing…');
+  assert.equal(root.get('account-pi-checked').textContent, 'Updated 3 min ago · refreshing…');
+
+  const fresh = { checkedAt: new Date().toISOString(), accounts: [{ kind: 'codex', name: 'B' }] };
+  calls.get('accounts_dashboard').resolve(fresh);
+  calls.get('accounts_pi_status').reject(Error('offline'));
+  await Promise.resolve();
+  assert.match(root.get('account-list').innerHTML, /Codex B/);
+  assert.equal(root.get('account-checked').textContent, 'Updated just now');
+  assert.deepEqual(JSON.parse(stored.get('agents.accounts.dashboard.v1')), fresh);
+  assert.match(root.get('account-pi-details').innerHTML, /Signed in/);
+  assert.match(root.get('account-pi-checked').textContent, /refresh failed/);
+  assert.equal(JSON.parse(stored.get('agents.accounts.pi.v1')).checkedAt, checkedAt);
 });

@@ -23,6 +23,19 @@ test('keeps estimates separate when ranking the same model or project', () => {
   ]);
 });
 
+test('unassigned CoS projects are grouped and sorted after named projects', () => {
+  assert.deepEqual(rankUsage([
+    { project: 'CoS chats (no project)', estimate: true, total: 80 },
+    { project: '', estimate: true, total: 20 },
+    { project: '', estimate: false, total: 5 },
+    { project: 'Agents', estimate: true, total: 15 },
+  ], 'project'), [
+    { label: 'Agents', estimate: true, total: 15 },
+    { label: 'Unknown', estimate: false, total: 5 },
+    { label: 'CoS chats (no project)', estimate: true, total: 100 },
+  ]);
+});
+
 test('fills missing local dates and gives recorded and estimated usage separate daily series', () => {
   const days = dailySeries([
     { day: '2026-03-28', source: 'claude', total: 15 },
@@ -44,7 +57,7 @@ test('token bar uses disjoint buckets and leaves empty kinds out', () => {
 test('coverage displays the default Codex home without a slot label', () => {
   const date = '2026-03-30';
   const html = usageHtml({
-    lastScan: `${date}T12:00:00Z`, from: date, to: date, recordedAllTime: 0, estimateAllTime: 0,
+    lastScan: `${date}T12:00:00Z`, range: 'today', from: date, to: date, recordedAllTime: 0,
     providers: [], accounts: [], models: [], projects: [], days: [],
     coverage: [
       { source: 'codex', account: '', first: date, last: date },
@@ -53,4 +66,24 @@ test('coverage displays the default Codex home without a slot label', () => {
   });
   assert.match(html, /<li><span>Codex<\/span>/);
   assert.match(html, /<li><span>Codex · Slot B<\/span>/);
+});
+
+test('the hero uses the same range totals as the chart with a separate recorded lifetime total', () => {
+  const date = '2026-10-21';
+  const recorded = { provider: 'codex', source: 'codex', total: 40 };
+  const estimate = { provider: 'cos', source: 'cosTool', estimate: true, total: 70 };
+  for (const [range, label] of [['today', 'Today'], ['7d', 'Last 7 days'], ['30d', 'Last 30 days'], ['all', 'All time']]) {
+    const html = usageHtml({
+      lastScan: `${date}T12:00:00Z`, range, from: date, to: date,
+      recordedAllTime: 8940000000, recordedSince: '2026-09-22',
+      providers: [recorded, estimate], days: [{ ...recorded, day: date }, { ...estimate, day: date }],
+      accounts: [], models: [], projects: [], coverage: [],
+    });
+    for (const key of ['range', 'chart']) {
+      assert.match(html, new RegExp(`data-metric="${key}:recorded" data-value="40"`));
+      assert.match(html, new RegExp(`data-metric="${key}:estimate" data-value="70"`));
+    }
+    assert.equal(html.split(`<p>${label}</p>`).length - 1, 2);
+    assert.match(html, /All time <span[^>]*>8\.94 B<\/span> since Sep 22/);
+  }
 });

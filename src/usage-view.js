@@ -8,7 +8,12 @@ const dayLabel = (day, format = DATE) => format.format(new Date(`${day}T00:00:00
 const amount = (number, estimate = false, key) => `<span class="num" title="${exactTokens(number)} tokens${estimate ? ' (estimate)' : ''}"${key
   ? ` data-metric="${key}" data-value="${number}" data-format="tokens"` : ''}>${compactTokens(number)}</span>`;
 const estimates = { cosTool: 'Estimated tool-session usage', cosVisible: 'Visible text estimate' };
+const rangeLabels = { today: 'Today', '7d': 'Last 7 days', '30d': 'Last 30 days', all: 'All time' };
 const sum = rows => rows.reduce((total, row) => total + row.total, 0);
+const rangeTotals = rows => [
+  sum(rows.filter(row => !row.estimate)),
+  sum(rows.filter(row => row.estimate)),
+];
 const KIND_CLASS = {
   Input: 'input', 'Cache read': 'read', 'Cache write': 'write', Output: 'output', Reasoning: 'reasoning',
   'Estimated tool-session usage': 'tool', 'Visible text estimate': 'visible',
@@ -46,8 +51,7 @@ function chart(data) {
   const estimatesByDay = days.map(row => row.estimate);
   const peak = values => values.reduce((highest, value) => Math.max(highest, value), 1);
   const recordedPeak = peak(records), estimatedPeak = peak(estimatesByDay);
-  const total = sum(data.providers.filter(row => !row.estimate));
-  const estimate = sum(data.providers.filter(row => row.estimate));
+  const [total, estimate] = rangeTotals(data.providers);
   const height = (value, max) => `${(value * 100 / max).toFixed(3)}%`;
   const recorded = days.map(row => `<div class="usage-day" title="${dayLabel(row.day)} · Claude ${exactTokens(row.claude)} · Codex ${exactTokens(row.codex)}">
     <i class="claude" style="height:${height(row.claude, recordedPeak)}"></i><i class="codex" style="height:${height(row.codex, recordedPeak)}"></i>
@@ -101,10 +105,12 @@ function coverage(data) {
 export function usageHtml(data) {
   if (!data?.lastScan) return data?.error ? '' : `<div class="usage-hero">${loadingLines(2)}</div>
     <div class="usage-overview" aria-hidden="true">${loadingLines(4)}${loadingLines(3)}</div>`;
-  return `<section class="usage-hero" aria-label="All-time usage">
-      <div><strong>${amount(data.recordedAllTime, false, 'all:recorded')}</strong>
-        <p>${data.recordedSince ? `All time, since ${dayLabel(data.recordedSince)}` : 'No recorded usage yet'}</p></div>
-      <div class="usage-estimate"><h2>CoS estimate</h2><strong>${amount(data.estimateAllTime, true, 'all:estimate')}</strong><p>All time</p></div>
+  const label = rangeLabels[data.range];
+  const [recorded, estimate] = rangeTotals(data.providers);
+  return `<section class="usage-hero" aria-label="Usage for the selected range">
+      <div><strong>${amount(recorded, false, 'range:recorded')}</strong><p>${label}</p>
+        <p class="usage-all-time">All time ${amount(data.recordedAllTime)}${data.recordedSince ? ` since ${dayLabel(data.recordedSince, AXIS_DATE)}` : ''}</p></div>
+      <div class="usage-estimate"><h2>CoS estimate</h2><strong>${amount(estimate, true, 'range:estimate')}</strong><p>${label}</p></div>
     </section>
     <div class="usage-overview"><div class="usage-providers"><h2>By provider</h2>
       ${['claude', 'codex', 'cos'].map(kind => provider(kind, data)).join('')}</div>${chart(data)}</div>
