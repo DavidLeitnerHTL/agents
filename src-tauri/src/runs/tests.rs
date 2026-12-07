@@ -70,15 +70,42 @@ fn preserves_finished_worker_details_after_orchestra_prunes_them() {
 }
 
 #[test]
-fn receipt_list_returns_only_the_requested_rows_without_worker_summaries() {
+fn receipt_list_pages_whole_groups_without_worker_summaries() {
     let worker = Receipt::parse(&finished(), "done:example".into(), true).unwrap();
-    let rows = vec![worker; 3];
-    let (page, more) = receipt_page(rows.iter(), 2);
-    assert_eq!(page.len(), 2);
+    let rows = [
+        worker.clone(),
+        worker.clone(),
+        Receipt { title: "Other task".into(), ..worker.clone() },
+        worker,
+    ];
+    let (page, more) = receipt_page(rows.iter(), None, 1);
+    assert_eq!(page.len(), 1);
+    assert_eq!(page[0].len(), 2);
     assert!(more);
-    assert!(page.iter().all(|row| row.summary.is_none()));
-    let (page, more) = receipt_page(rows.iter(), 3);
-    assert_eq!(page.len(), 3);
+    assert!(page.iter().flatten().all(|row| row.summary.is_none()));
+    let (page, more) = receipt_page(rows.iter(), None, 3);
+    assert_eq!(page.iter().map(Vec::len).collect::<Vec<_>>(), [2, 1, 1]);
+    assert!(!more);
+}
+
+#[test]
+fn receipt_outcome_filter_preserves_day_and_outcome_boundaries() {
+    let mut worker = Receipt::parse(&finished(), "done:example".into(), true).unwrap();
+    worker.exit = 3;
+    let rows = [
+        worker.clone(),
+        Receipt { exit: 0, ..worker.clone() },
+        worker.clone(),
+        Receipt { provider: "codex".into(), ..worker.clone() },
+        Receipt { exit: 124, ..worker.clone() },
+        Receipt { ended_at: worker.ended_at - Days::new(1), exit: 124, ..worker.clone() },
+    ];
+    let (failed, more) = receipt_page(rows.iter(), Some(ReceiptOutcome::Failed), 5);
+    assert_eq!(failed.iter().map(Vec::len).collect::<Vec<_>>(), [1, 1, 1, 1, 1]);
+    assert!(!more);
+    let (completed, more) = receipt_page(rows.iter(), Some(ReceiptOutcome::Completed), 1);
+    assert_eq!(completed.len(), 1);
+    assert_eq!(completed[0][0].exit, 0);
     assert!(!more);
 }
 

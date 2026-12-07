@@ -317,6 +317,8 @@ button, summary { transition: transform var(--motion-press) var(--ease-out); }
   gap: var(--space-4); border-top: 1px solid var(--line); }
 .run-receipt:last-child { border-bottom: 1px solid var(--line); }
 .run-receipt p { overflow-wrap: anywhere; }
+.run-receipt-title { display: flex; align-items: center; gap: var(--space-2); }
+.run-repeat.btn { min-height: 24px; padding: 0 var(--space-2); color: var(--ink-2); }
 .run-receipt .run-folder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .run-ok { color: var(--ok); }
 #run-more { margin-top: var(--space-3); }
