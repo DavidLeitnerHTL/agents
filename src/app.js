@@ -36,9 +36,16 @@ const viewButtons = [...viewSwitch.querySelectorAll('button')];
 const preview = { static: new URLSearchParams(location.search).has('static') };
 document.body.classList.toggle('static', preview.static);
 const panView = enablePan($('viewport'), $('stage'), $('recenter'), () => !motionAllowed());
+function savedUsageRange() {
+  try {
+    const range = localStorage.getItem('agents.usage.range');
+    if (['today', '7d', '30d', 'all'].includes(range)) return range;
+  } catch {}
+  return 'all';
+}
 const state = {
   snapshot: null, orchestra: null, range: 'hour', expanded: false, selected: null, error: null, wasStale: null,
-  view: 'live', usageRange: '30d', usage: null,
+  view: 'live', usageRange: savedUsageRange(), usage: null,
   activity: null, activitySection: 'now', activityDay: null, activityEvents: null, activityDayError: false,
 };
 let boardKey, inspectorKey, currentHeader, currentAccounts, currentTimeline;
@@ -633,11 +640,15 @@ for (const disclosure of [$('connections'), $('usage-export')]) {
     }
   });
 }
-for (const b of $('usage-range').querySelectorAll('button')) b.addEventListener('click', () => {
-  state.usageRange = b.dataset.range;
-  for (const x of $('usage-range').querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
-  loadUsage();
-});
+for (const b of $('usage-range').querySelectorAll('button')) {
+  b.setAttribute('aria-pressed', String(b.dataset.range === state.usageRange));
+  b.addEventListener('click', () => {
+    state.usageRange = b.dataset.range;
+    try { localStorage.setItem('agents.usage.range', state.usageRange); } catch {}
+    for (const x of $('usage-range').querySelectorAll('button')) x.setAttribute('aria-pressed', String(x === b));
+    loadUsage();
+  });
+}
 
 async function start() {
   if (tauri) {

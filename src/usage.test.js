@@ -84,6 +84,20 @@ test('the hero uses the same range totals as the chart with a separate recorded 
       assert.match(html, new RegExp(`data-metric="${key}:estimate" data-value="70"`));
     }
     assert.equal(html.split(`<p>${label}</p>`).length - 1, 2);
-    assert.match(html, /All time <span[^>]*>8\.94 B<\/span> since Sep 22/);
+    if (range === 'all') assert.match(html, /<p class="usage-all-time">Since Sep 22<\/p>/);
+    else assert.match(html, /All time <span[^>]*>8\.94 B<\/span> since Sep 22/);
   }
+});
+
+test('the Claude row explains restored days and why Claude Code /usage shows more', () => {
+  const date = '2026-12-08';
+  const base = {
+    lastScan: `${date}T12:00:00Z`, range: 'all', from: date, to: date, recordedAllTime: 1,
+    providers: [{ provider: 'claude', source: 'claude', total: 7_900_000_000, cacheRead: 7_900_000_000 }],
+    accounts: [], models: [], projects: [], days: [], coverage: [],
+  };
+  const html = usageHtml({ ...base, claudeHistory: { claudeCodeTotal: 17_100_000_000, restored: 1_600_000_000 } });
+  assert.match(html, /Includes <span[^>]*>1\.6 B<\/span> restored for deleted transcripts/);
+  assert.match(html, /Claude Code \/usage shows <span[^>]*>17\.1 B<\/span>/);
+  assert.doesNotMatch(usageHtml({ ...base, claudeHistory: { claudeCodeTotal: 0, restored: 0 } }), /usage-note/);
 });

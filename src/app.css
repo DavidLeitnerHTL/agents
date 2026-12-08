@@ -433,6 +433,7 @@ button, summary { transition: transform var(--motion-press) var(--ease-out); }
 .usage-kind { display: inline-flex; align-items: baseline; gap: var(--space-1); }
 .usage-kind i, .usage-chart-label i { display: inline-block; flex: none; width: 5px; height: 5px; border-radius: 2px; }
 .usage-accounts { margin-top: var(--space-1); }
+.usage-note { margin-top: var(--space-1); color: var(--ink-3); font-size: var(--font-label); cursor: help; }
 .usage-accounts .num, .usage-kind .num { color: var(--ink); }
 .usage-chart-scroll { overflow-x: auto; scrollbar-width: thin; scrollbar-color: var(--scrollbar); }
 .usage-chart-inner { min-width: calc(var(--days) * 4px); }

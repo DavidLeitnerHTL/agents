@@ -1,4 +1,6 @@
 mod claude;
+mod claude_history;
+mod codex_history;
 mod codex;
 mod cos;
 pub(crate) mod export;
@@ -83,6 +85,7 @@ impl ScanResult {
 #[derive(Default)]
 struct Status {
     rows: Arc<Vec<Row>>,
+    claude_history: claude_history::Note,
     report: ScanReport,
     progress: Option<Progress>,
     error: Option<String>,
@@ -101,10 +104,18 @@ pub(crate) fn start(app: AppHandle, store: Arc<Store>) {
                 return;
             }
         };
+        let stats = paths.home.join(".claude/stats-cache.json");
+        let with_history = |mut rows: Vec<Row>| {
+            let note = claude_history::restore(&stats, &mut rows);
+            (Arc::new(rows), note)
+        };
         if let Ok(ledger) = Ledger::load(&paths.ledger) {
-            let rows = Arc::new(ledger.rows());
+            let mut rows = ledger.rows();
+            codex_history::restore(&scan::codex_homes(&paths, &mut 0), &ledger, &mut rows);
+            let (rows, note) = with_history(rows);
             let mut status = store.0.lock().unwrap();
             status.rows = rows;
+            status.claude_history = note;
             status.report = ledger.report;
         }
         loop {
@@ -118,7 +129,7 @@ pub(crate) fn start(app: AppHandle, store: Arc<Store>) {
                 status.progress = None;
                 match result {
                     Ok(scan) => {
-                        status.rows = Arc::new(scan.rows);
+                        (status.rows, status.claude_history) = with_history(scan.rows);
                         status.report = scan.report;
                         status.error = None;
                     }
@@ -243,6 +254,7 @@ pub(crate) struct Summary {
     projects: Vec<Measure<Project>>,
     days: Vec<Measure<Date>>,
     coverage: Vec<Coverage>,
+    claude_history: claude_history::Note,
     #[serde(flatten)]
     report: ScanReport,
     progress: Option<Progress>,
@@ -264,14 +276,18 @@ fn summary_task(
     store: &Store,
 ) -> impl FnOnce() -> Result<Summary, String> + Send + 'static {
     let status = store.0.lock().unwrap();
-    let (rows, report, progress, error) = (
+    let (rows, history, report, progress, error) = (
         status.rows.clone(),
+        status.claude_history,
         status.report,
         status.progress,
         status.error.clone(),
     );
     let today = Local::now().date_naive();
-    move || summarize(&rows, &range, today, report, progress, error)
+    move || summarize(&rows, &range, today, report, progress, error).map(|summary| Summary {
+        claude_history: history,
+        ..summary
+    })
 }
 
 fn summarize(
@@ -369,6 +385,7 @@ fn summarize(
         projects: measures(projects),
         days: measures(days),
         coverage: coverage_rows(coverage),
+        claude_history: claude_history::Note::default(),
         report,
         progress,
         error,

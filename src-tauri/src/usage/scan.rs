@@ -95,17 +95,8 @@ struct Account {
     home: PathBuf,
 }
 
-fn transcripts(paths: &Paths, unreadable: &mut usize) -> Vec<Transcript> {
-    let mut files = Vec::new();
-    walk(&paths.home.join(".claude/projects"), &mut |path| {
-        if path.extension().is_some_and(|ext| ext == "jsonl") {
-            files.push(Transcript {
-                path,
-                kind: Kind::Claude,
-            });
-        }
-    });
-    files.sort_by(|a, b| a.path.cmp(&b.path));
+/// Codex slots from Orchestra's account list, or the default home: (slot name, home).
+pub(super) fn codex_homes(paths: &Paths, unreadable: &mut usize) -> Vec<(String, PathBuf)> {
     let accounts = paths.home.join(".claude/orchestra/codex-accounts.json");
     let mut slots: Vec<Account> = match fs::read(&accounts) {
         Ok(bytes) => {
@@ -129,13 +120,32 @@ fn transcripts(paths: &Paths, unreadable: &mut usize) -> Vec<Transcript> {
             home: paths.home.join(".codex"),
         });
     }
+    slots
+        .into_iter()
+        .map(|slot| {
+            let home = slot
+                .home
+                .strip_prefix("~")
+                .map(|path| paths.home.join(path))
+                .unwrap_or(slot.home);
+            (slot.name, home)
+        })
+        .collect()
+}
+
+fn transcripts(paths: &Paths, unreadable: &mut usize) -> Vec<Transcript> {
+    let mut files = Vec::new();
+    walk(&paths.home.join(".claude/projects"), &mut |path| {
+        if path.extension().is_some_and(|ext| ext == "jsonl") {
+            files.push(Transcript {
+                path,
+                kind: Kind::Claude,
+            });
+        }
+    });
+    files.sort_by(|a, b| a.path.cmp(&b.path));
     let mut roots = Vec::new();
-    for slot in slots {
-        let home = slot
-            .home
-            .strip_prefix("~")
-            .map(|path| paths.home.join(path))
-            .unwrap_or(slot.home);
+    for (slot, home) in codex_homes(paths, unreadable) {
         for dir in children(&home) {
             let name = dir.file_name();
             let name = name.to_string_lossy();
@@ -145,7 +155,7 @@ fn transcripts(paths: &Paths, unreadable: &mut usize) -> Vec<Transcript> {
                 name if name.starts_with("sessions-replaced-") => 2,
                 _ => continue,
             };
-            roots.push((priority, slot.name.clone(), dir.path()));
+            roots.push((priority, slot.clone(), dir.path()));
         }
     }
     roots.sort();
@@ -321,7 +331,8 @@ pub(super) fn scan(paths: &Paths, mut progress: impl FnMut(Progress)) -> io::Res
     meter.publish();
     let unresolved_lineage = codex::resolve(&mut ledger);
     unreadable += cos::read(paths, &mut ledger);
-    let rows = ledger.rows();
+    let mut rows = ledger.rows();
+    super::codex_history::restore(&codex_homes(paths, &mut unreadable), &ledger, &mut rows);
     ledger.report = ScanReport {
         unreadable,
         unresolved_lineage,

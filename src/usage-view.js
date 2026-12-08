@@ -42,7 +42,16 @@ function provider(kind, data) {
     <div class="usage-stack" aria-hidden="true">${bars}</div><div class="usage-kinds">${details}</div>
     ${accounts.size ? `<div class="usage-accounts">${[...accounts].sort().map(([account, rows]) =>
       `<span>${estimated ? 'Profile' : 'Slot'} ${esc(account)} ${amount(sum(rows), estimated)}${estimated ? ' <small>estimate</small>' : ''}</span>`).join('')}</div>` : ''}
+    ${kind === 'claude' ? claudeNote(data.claudeHistory) : ''}
   </article>`;
+}
+
+// Claude Code deletes transcripts after 30 days and its /usage counts every part of a reply.
+function claudeNote(history) {
+  if (!history?.claudeCodeTotal) return '';
+  const restored = history.restored ? `Includes ${amount(history.restored)} restored for deleted transcripts · ` : '';
+  return `<p class="usage-note" title="Claude Code writes one transcript line per part of a reply (thinking, text, tool call), each with the full token count, and /usage adds them all up. Agents counts each reply once. Days whose transcripts Claude Code deleted are restored from its daily totals at the measured ratio.">
+    ${restored}Claude Code /usage shows ${amount(history.claudeCodeTotal)} because it counts each part of a reply</p>`;
 }
 
 function chart(data) {
@@ -109,7 +118,8 @@ export function usageHtml(data) {
   const [recorded, estimate] = rangeTotals(data.providers);
   return `<section class="usage-hero" aria-label="Usage for the selected range">
       <div><strong>${amount(recorded, false, 'range:recorded')}</strong><p>${label}</p>
-        <p class="usage-all-time">All time ${amount(data.recordedAllTime)}${data.recordedSince ? ` since ${dayLabel(data.recordedSince, AXIS_DATE)}` : ''}</p></div>
+        <p class="usage-all-time">${data.range === 'all' ? '' : `All time ${amount(data.recordedAllTime)}`}${data.recordedSince
+          ? `${data.range === 'all' ? 'Since' : ' since'} ${dayLabel(data.recordedSince, AXIS_DATE)}` : ''}</p></div>
       <div class="usage-estimate"><h2>CoS estimate</h2><strong>${amount(estimate, true, 'range:estimate')}</strong><p>${label}</p></div>
     </section>
     <div class="usage-overview"><div class="usage-providers"><h2>By provider</h2>
